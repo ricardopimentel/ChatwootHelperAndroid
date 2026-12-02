@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+import '../core/motion/expressive_motion.dart';
 
 class VideoPlayerWidget extends StatefulWidget {
   final String videoUrl;
@@ -196,7 +197,7 @@ class VideoViewerDialog extends StatefulWidget {
   });
 
   static void show(BuildContext context, {required String videoUrl, String title = 'Vídeo'}) {
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.95),
       builder: (_) => VideoViewerDialog(videoUrl: videoUrl, title: title),

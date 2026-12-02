@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/motion/expressive_motion.dart';
 import '../../core/services/mass_sender_bridge.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/storage/storage_service.dart';
@@ -443,7 +444,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
 
-    final ok = await showDialog<bool>(
+    final ok = await showExpressiveDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
@@ -748,62 +749,67 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
         children: [
           SingleChildScrollView(
             controller: _scrollController,
-            padding: EdgeInsets.fromLTRB(16, topPadding + 68, 16, 125),
+            padding: EdgeInsets.fromLTRB(14, topPadding + 80, 14, 125),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Aviso quando envio está em andamento
                 if (_isSending)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: (_runInBackground ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B)).withOpacity(0.14),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: (_runInBackground ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B)).withOpacity(0.45),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _runInBackground ? Icons.notifications_active_rounded : Icons.warning_amber_rounded,
-                          color: _runInBackground ? const Color(0xFF38BDF8) : const Color(0xFFFBBF24),
-                          size: 20,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _runInBackground
-                                ? 'Disparo ativo em segundo plano! Você pode minimizar o app e acompanhar a barra de progresso viva pela notificação.'
-                                : 'Disparo em andamento! Mantenha o app aberto até concluir os envios.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: _runInBackground ? const Color(0xFFBAE6FD) : const Color(0xFFFDE68A),
-                              fontWeight: FontWeight.w600,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _buildFrostedCard(
+                      padding: const EdgeInsets.all(12),
+                      borderColor: _runInBackground
+                          ? Colors.white.withOpacity(0.28)
+                          : const Color(0xFFF59E0B).withOpacity(0.50),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                            ),
+                            child: Icon(
+                              _runInBackground ? Icons.notifications_active_rounded : Icons.warning_amber_rounded,
+                              color: _runInBackground ? Colors.white : const Color(0xFFFBBF24),
+                              size: 18,
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _runInBackground
+                                  ? 'Disparo ativo em segundo plano! Você pode minimizar o app e acompanhar a barra de progresso viva pela notificação.'
+                                  : 'Disparo em andamento! Mantenha o app aberto até concluir os envios.',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: _runInBackground ? Colors.white.withOpacity(0.90) : const Color(0xFFFDE68A),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
 
                 // 1. Caixa de Entrada para Envio
-                const Text(
-                  'Canal / Caixa de Entrada',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF131D31).withOpacity(0.68),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withOpacity(0.14)),
-                  ),
+                _buildSectionHeader('CANAL / CAIXA DE ENTRADA', Icons.inbox_outlined),
+                _buildFrostedCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                   child: Row(
                     children: [
-                      const Icon(Icons.inbox_outlined, color: Color(0xFF38BDF8), size: 18),
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.10),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                        ),
+                        child: const Icon(Icons.inbox_outlined, color: Colors.white, size: 18),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _isLoadingInboxes
@@ -815,8 +821,9 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                                 child: DropdownButton<int>(
                                   value: _selectedInboxId,
                                   isExpanded: true,
-                                  dropdownColor: const Color(0xFF131D31),
-                                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                                  dropdownColor: const Color(0xFF0F172A),
+                                  iconEnabledColor: Colors.white70,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
                                   hint: const Text('Selecione uma caixa de entrada', style: TextStyle(color: Color(0xFF94A3B8))),
                                   items: _inboxes.map((inbox) {
                                     final id = inbox['id'] is int ? inbox['id'] as int : int.tryParse(inbox['id']?.toString() ?? '0') ?? 0;
@@ -832,7 +839,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                       ),
                       if (!_isSending)
                         IconButton(
-                          icon: const Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8), size: 18),
+                          icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 18),
                           tooltip: 'Recarregar caixas',
                           onPressed: _loadInboxes,
                         ),
@@ -842,376 +849,391 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                 const SizedBox(height: 16),
 
                 // 2. Importação de CSV / Origem dos Contatos
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Arquivo CSV de Contatos',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    if (!_isSending)
-                      Row(
-                        children: [
-                          GestureDetector(
-                            onTap: _exportSampleCsv,
-                            child: const Text(
-                              'Baixar modelo',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.w600),
+                _buildSectionHeader(
+                  'ARQUIVO CSV DE CONTATOS',
+                  Icons.upload_file_rounded,
+                  trailing: !_isSending
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: _exportSampleCsv,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
+                                ),
+                                child: const Text(
+                                  'Modelo CSV',
+                                  style: TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w600),
+                                ),
+                              ),
                             ),
-                          ),
-                          const Text('  •  ', style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
-                          GestureDetector(
-                            onTap: _showAddManualContactDialog,
-                            child: const Text(
-                              '+ Manual',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF34D399), fontWeight: FontWeight.w600),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              onTap: _showAddManualContactDialog,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
+                                ),
+                                child: const Text(
+                                  '+ Manual',
+                                  style: TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w600),
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                  ],
+                          ],
+                        )
+                      : null,
                 ),
-                const SizedBox(height: 6),
-                InkWell(
-                  onTap: _isSending ? null : _pickCsvFile,
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
-                    decoration: BoxDecoration(
-                      gradient: _queue.isNotEmpty
-                          ? LinearGradient(
-                              colors: [
-                                const Color(0xFF255784).withOpacity(0.38),
-                                const Color(0xFF131D31).withOpacity(0.75),
+                _buildFrostedCard(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _isSending ? null : _pickCsvFile,
+                      borderRadius: BorderRadius.circular(18),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: Column(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(11),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.10),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.9),
+                                ),
+                                child: Icon(
+                                  _fromReminders
+                                      ? Icons.bookmark_added_rounded
+                                      : (_queue.isNotEmpty ? Icons.table_chart_rounded : Icons.upload_file_rounded),
+                                  size: 26,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                _selectedSourceLabel ?? 'Toque para selecionar o arquivo .CSV',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _queue.isNotEmpty
+                                    ? '${_queue.length} ${_queue.length == 1 ? 'contato pronto' : 'contatos prontos'} na fila'
+                                    : 'Colunas: Nome e Telefone (separados por vírgula ou ponto-e-vírgula)',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                              ),
+                              if (_queue.isNotEmpty && !_isSending) ...[
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: _pickCsvFile,
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                        backgroundColor: Colors.white.withOpacity(0.08),
+                                        side: BorderSide(color: Colors.white.withOpacity(0.24)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        minimumSize: const Size(0, 30),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                      ),
+                                      icon: const Icon(Icons.upload_file_rounded, size: 14),
+                                      label: const Text('Trocar CSV', style: TextStyle(fontSize: 11)),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () => setState(() {
+                                        _queue = [];
+                                        _selectedSourceLabel = null;
+                                        _fromReminders = false;
+                                        _resetRunStats();
+                                      }),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFF87171),
+                                        backgroundColor: Colors.white.withOpacity(0.06),
+                                        side: BorderSide(color: const Color(0xFFF87171).withOpacity(0.45)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        minimumSize: const Size(0, 30),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                      ),
+                                      icon: const Icon(Icons.clear_rounded, size: 14),
+                                      label: const Text('Limpar fila', style: TextStyle(fontSize: 11)),
+                                    ),
+                                  ],
+                                ),
                               ],
-                            )
-                          : null,
-                      color: _queue.isNotEmpty ? null : const Color(0xFF131D31).withOpacity(0.65),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: _queue.isNotEmpty
-                            ? const Color(0xFF38BDF8).withOpacity(0.55)
-                            : Colors.white.withOpacity(0.14),
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(
-                          _fromReminders
-                              ? Icons.bookmark_added_rounded
-                              : (_queue.isNotEmpty ? Icons.table_chart_rounded : Icons.upload_file_rounded),
-                          size: 32,
-                          color: const Color(0xFF38BDF8),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _selectedSourceLabel ?? 'Toque para selecionar o arquivo .CSV',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _queue.isNotEmpty
-                              ? '${_queue.length} ${_queue.length == 1 ? 'contato pronto' : 'contatos prontos'} na fila'
-                              : 'Colunas: Nome e Telefone (separados por vírgula ou ponto-e-vírgula)',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                        ),
-                        if (_queue.isNotEmpty && !_isSending) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: _pickCsvFile,
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: BorderSide(color: Colors.white.withOpacity(0.24)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  minimumSize: const Size(0, 30),
-                                ),
-                                icon: const Icon(Icons.upload_file_rounded, size: 14),
-                                label: const Text('Trocar CSV', style: TextStyle(fontSize: 11)),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: () => setState(() {
-                                  _queue = [];
-                                  _selectedSourceLabel = null;
-                                  _fromReminders = false;
-                                  _resetRunStats();
-                                }),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFFF87171),
-                                  side: BorderSide(color: const Color(0xFFF87171).withOpacity(0.45)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  minimumSize: const Size(0, 30),
-                                ),
-                                icon: const Icon(Icons.clear_rounded, size: 14),
-                                label: const Text('Limpar fila', style: TextStyle(fontSize: 11)),
-                              ),
                             ],
                           ),
-                        ],
-                      ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 16),
 
-                // 3. Texto da Mensagem + Variáveis + Anexo Opcional
-                const Text(
-                  'Texto da Mensagem',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _templateController,
-                  maxLines: 4,
-                  enabled: !_isSending,
-                  style: const TextStyle(fontSize: 13, color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Ex: {saudacao}, {nome}! Temos uma novidade...',
-                    hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
-                    filled: true,
-                    fillColor: const Color(0xFF131D31).withOpacity(0.68),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: Colors.white.withOpacity(0.14)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: Colors.white.withOpacity(0.14)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _buildVarChip('{saudacao}', 'Bom dia / Boa tarde / Boa noite dinâmico'),
-                    _buildVarChip('{nome}', 'Primeiro nome'),
-                    _buildVarChip('{nome_completo}', 'Nome completo'),
-                    _buildVarChip('{telefone}', 'Número de telefone'),
-                    if (_fromReminders) ...[
-                      _buildVarChip('{lembrete}', 'Título do lembrete'),
-                      _buildVarChip('{descricao}', 'Descrição do lembrete'),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 10),
-
-                // Anexo opcional
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _isSending ? null : _pickAttachment,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(color: Colors.white.withOpacity(0.22)),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      icon: const Icon(Icons.attach_file_rounded, size: 16, color: Color(0xFF38BDF8)),
-                      label: Text(
-                        _attachmentName != null ? 'Trocar anexo' : 'Anexar arquivo (opcional)',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (_attachmentName != null) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF255784).withOpacity(0.35),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.insert_drive_file_outlined, size: 14, color: Color(0xFF38BDF8)),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  _attachmentName!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11, color: Colors.white),
-                                ),
-                              ),
-                              if (!_isSending)
-                                GestureDetector(
-                                  onTap: () => setState(() {
-                                    _attachmentFile = null;
-                                    _attachmentName = null;
-                                  }),
-                                  child: const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // 4. Pré-visualização ao vivo do primeiro envio
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A).withOpacity(0.75),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.28)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.visibility_outlined, size: 14, color: Color(0xFF38BDF8)),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Pré-visualização (${previewItem.name})',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF38BDF8)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        previewMessage,
-                        style: const TextStyle(fontSize: 12.5, color: Color(0xFFE2E8F0), height: 1.35),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 5. Proteção Anti-Bloqueio (Meta / WhatsApp)
-                Container(
+                // 3. Texto da Mensagem + Variáveis + Anexo Opcional + Prévia
+                _buildSectionHeader('TEXTO DA MENSAGEM', Icons.chat_bubble_outline_rounded),
+                _buildFrostedCard(
                   padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF255784).withOpacity(0.18),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.30)),
-                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.shield_outlined, size: 16, color: Color(0xFF38BDF8)),
-                          SizedBox(width: 6),
-                          Text(
-                            'Proteção Anti-Bloqueio (WhatsApp / Meta)',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white.withOpacity(0.18)),
+                        ),
+                        child: TextField(
+                          controller: _templateController,
+                          maxLines: 4,
+                          enabled: !_isSending,
+                          style: const TextStyle(fontSize: 13, color: Colors.white),
+                          decoration: InputDecoration(
+                            hintText: 'Ex: {saudacao}, {nome}! Temos uma novidade...',
+                            hintStyle: TextStyle(color: Colors.white.withOpacity(0.40), fontSize: 12.5),
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.all(12),
                           ),
-                        ],
+                        ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
                         children: [
-                          const Text('Delay entre mensagens:', style: TextStyle(fontSize: 11.5, color: Color(0xFFCBD5E1))),
-                          Text(
-                            '${_minDelay.toInt()}s a ${_maxDelay.toInt()}s',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF38BDF8)),
-                          ),
+                          _buildVarChip('{saudacao}', 'Bom dia / Boa tarde / Boa noite dinâmico'),
+                          _buildVarChip('{nome}', 'Primeiro nome'),
+                          _buildVarChip('{nome_completo}', 'Nome completo'),
+                          _buildVarChip('{telefone}', 'Número de telefone'),
+                          if (_fromReminders) ...[
+                            _buildVarChip('{lembrete}', 'Título do lembrete'),
+                            _buildVarChip('{descricao}', 'Descrição do lembrete'),
+                          ],
                         ],
                       ),
-                      RangeSlider(
-                        values: RangeValues(_minDelay, _maxDelay),
-                        min: 5,
-                        max: 90,
-                        divisions: 17,
-                        activeColor: const Color(0xFF3A75A4),
-                        inactiveColor: Colors.white.withOpacity(0.15),
-                        onChanged: _isSending
-                            ? null
-                            : (values) => setState(() {
-                                  _minDelay = values.start;
-                                  _maxDelay = values.end;
-                                }),
-                      ),
+                      const SizedBox(height: 12),
+
+                      // Anexo opcional
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Pausa a cada $_batchSize envios:', style: const TextStyle(fontSize: 11.5, color: Color(0xFFCBD5E1))),
-                          Row(
-                            children: [
-                              _buildStepperBtn(Icons.remove, _isSending || _batchPauseSeconds <= 10
-                                  ? null
-                                  : () => setState(() => _batchPauseSeconds = (_batchPauseSeconds - 10).clamp(10, 300))),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
-                                child: Text(
-                                  '${_batchPauseSeconds}s',
-                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF38BDF8)),
+                          OutlinedButton.icon(
+                            onPressed: _isSending ? null : _pickAttachment,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              backgroundColor: Colors.white.withOpacity(0.08),
+                              side: BorderSide(color: Colors.white.withOpacity(0.24)),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.attach_file_rounded, size: 16, color: Colors.white),
+                            label: Text(
+                              _attachmentName != null ? 'Trocar anexo' : 'Anexar arquivo (opcional)',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          if (_attachmentName != null) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.10),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.white.withOpacity(0.22)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.insert_drive_file_outlined, size: 14, color: Colors.white),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        _attachmentName!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11, color: Colors.white),
+                                      ),
+                                    ),
+                                    if (!_isSending)
+                                      GestureDetector(
+                                        onTap: () => setState(() {
+                                          _attachmentFile = null;
+                                          _attachmentName = null;
+                                        }),
+                                        child: const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
+                                      ),
+                                  ],
                                 ),
                               ),
-                              _buildStepperBtn(Icons.add, _isSending || _batchPauseSeconds >= 300
-                                  ? null
-                                  : () => setState(() => _batchPauseSeconds = (_batchPauseSeconds + 10).clamp(10, 300))),
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
+                      ),
+                      Divider(color: Colors.white.withOpacity(0.10), height: 22),
+
+                      // Pré-visualização ao vivo do primeiro envio
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.22),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white.withOpacity(0.14)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.visibility_outlined, size: 14, color: Colors.white.withOpacity(0.75)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Pré-visualização (${previewItem.name})',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white.withOpacity(0.75)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              previewMessage,
+                              style: const TextStyle(fontSize: 12.5, color: Color(0xFFE2E8F0), height: 1.35),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
 
-                // 5.1 Opção: Executar em Segundo Plano com Notificação Viva
-                Container(
-                  decoration: BoxDecoration(
-                    color: _runInBackground
-                        ? const Color(0xFF255784).withOpacity(0.28)
-                        : const Color(0xFF131D31).withOpacity(0.65),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: _runInBackground
-                          ? const Color(0xFF38BDF8).withOpacity(0.50)
-                          : Colors.white.withOpacity(0.14),
-                    ),
-                  ),
-                  child: SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    secondary: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF255784).withOpacity(0.45),
-                        borderRadius: BorderRadius.circular(10),
+                // 4. Segurança Anti-Bloqueio e Segundo Plano (agrupados em um único card Frosted Glass)
+                _buildSectionHeader('PROTEÇÃO ANTI-BLOQUEIO E EXECUÇÃO', Icons.shield_outlined),
+                _buildFrostedCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.10),
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                                  ),
+                                  child: const Icon(Icons.shield_outlined, size: 16, color: Colors.white),
+                                ),
+                                const SizedBox(width: 9),
+                                const Expanded(
+                                  child: Text(
+                                    'Intervalo Seguro (WhatsApp / Meta)',
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Delay entre mensagens:', style: TextStyle(fontSize: 12, color: Color(0xFFCBD5E1))),
+                                Text(
+                                  '${_minDelay.toInt()}s a ${_maxDelay.toInt()}s',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
+                                ),
+                              ],
+                            ),
+                            RangeSlider(
+                              values: RangeValues(_minDelay, _maxDelay),
+                              min: 5,
+                              max: 90,
+                              divisions: 17,
+                              activeColor: const Color(0xFF3A75A4),
+                              inactiveColor: Colors.white.withOpacity(0.18),
+                              onChanged: _isSending
+                                  ? null
+                                  : (values) => setState(() {
+                                        _minDelay = values.start;
+                                        _maxDelay = values.end;
+                                      }),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Pausa a cada $_batchSize envios:', style: const TextStyle(fontSize: 12, color: Color(0xFFCBD5E1))),
+                                Row(
+                                  children: [
+                                    _buildStepperBtn(Icons.remove, _isSending || _batchPauseSeconds <= 10
+                                        ? null
+                                        : () => setState(() => _batchPauseSeconds = (_batchPauseSeconds - 10).clamp(10, 300))),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      child: Text(
+                                        '${_batchPauseSeconds}s',
+                                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
+                                      ),
+                                    ),
+                                    _buildStepperBtn(Icons.add, _isSending || _batchPauseSeconds >= 300
+                                        ? null
+                                        : () => setState(() => _batchPauseSeconds = (_batchPauseSeconds + 10).clamp(10, 300))),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                      child: const Icon(Icons.bolt_rounded, color: Color(0xFF38BDF8), size: 19),
-                    ),
-                    title: const Text(
-                      'Rodar em Segundo Plano',
-                      style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: const Text(
-                      'Exibe notificação viva com barra de progresso e controles mesmo com o app minimizado',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                    ),
-                    value: _runInBackground,
-                    activeColor: const Color(0xFF3A75A4),
-                    activeTrackColor: const Color(0xFF255784),
-                    onChanged: _isSending ? null : (val) => setState(() => _runInBackground = val),
+                      Divider(color: Colors.white.withOpacity(0.10), height: 1),
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                        secondary: Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                          ),
+                          child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 18),
+                        ),
+                        title: const Text(
+                          'Rodar em Segundo Plano',
+                          style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: const Text(
+                          'Notificação viva com barra de progresso e controles mesmo com o app minimizado',
+                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                        ),
+                        value: _runInBackground,
+                        activeColor: const Color(0xFF3A75A4),
+                        activeTrackColor: const Color(0xFF255784),
+                        onChanged: _isSending ? null : (val) => setState(() => _runInBackground = val),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 16),
 
-                // 6. Painel de Progresso e Logs em Tempo Real
+                // 5. Painel de Progresso e Logs em Tempo Real
                 if (_isSending || _hasFinishedRun || _logs.isNotEmpty) ...[
-                  Container(
+                  _buildSectionHeader('PROGRESSO E LOGS', Icons.terminal_rounded),
+                  _buildFrostedCard(
                     padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF131D31).withOpacity(0.80),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.35)),
-                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1225,12 +1247,13 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF255784).withOpacity(0.55),
+                                color: Colors.white.withOpacity(0.12),
                                 borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
                               ),
                               child: Text(
                                 _timerBadgeText,
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF7DD3FC)),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
                               ),
                             ),
                           ],
@@ -1241,8 +1264,8 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                           child: LinearProgressIndicator(
                             value: progress,
                             minHeight: 8,
-                            backgroundColor: Colors.white.withOpacity(0.12),
-                            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
+                            backgroundColor: Colors.white.withOpacity(0.14),
+                            valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1259,8 +1282,9 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                             height: 110,
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.30),
+                              color: Colors.black.withOpacity(0.28),
                               borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.white.withOpacity(0.10)),
                             ),
                             child: ListView.builder(
                               itemCount: _logs.length,
@@ -1284,10 +1308,10 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                 ],
 
-                // 7. Botões de Controle (Iniciar / Pausar / Retomar / Cancelar / Reenviar Falhas)
+                // 6. Botões de Controle (Iniciar / Pausar / Retomar / Cancelar / Reenviar Falhas)
                 if (!_isSending) ...[
                   SizedBox(
                     width: double.infinity,
@@ -1301,6 +1325,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF255784),
                         foregroundColor: Colors.white,
+                        elevation: 0,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
                       onPressed: _queue.isEmpty ? null : () => _startSending(onlyFailed: false),
@@ -1335,6 +1360,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                             style: ElevatedButton.styleFrom(
                               backgroundColor: _isPaused ? const Color(0xFF10B981) : const Color(0xFF255784),
                               foregroundColor: Colors.white,
+                              elevation: 0,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
                             onPressed: () {
@@ -1354,6 +1380,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.danger,
                               foregroundColor: Colors.white,
+                              elevation: 0,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
                             onPressed: () {
@@ -1370,42 +1397,31 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                   ),
                 ],
 
-                // 8. Tabela / Fila de Contatos com Status Individual
+                // 7. Tabela / Fila de Contatos com Status Individual
                 if (_queue.isNotEmpty) ...[
                   const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Fila de Contatos (${_queue.length})',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFFCBD5E1)),
-                      ),
-                      Text(
-                        '$_successCount ✓  •  $_errorCount ✕',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF131D31).withOpacity(0.60),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white.withOpacity(0.10)),
+                  _buildSectionHeader(
+                    'FILA DE CONTATOS (${_queue.length})',
+                    Icons.people_outline_rounded,
+                    trailing: Text(
+                      '$_successCount ✓  •  $_errorCount ✕',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                     ),
+                  ),
+                  _buildFrostedCard(
                     child: ListView.separated(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: _queue.length,
-                      separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.08)),
+                      separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.10)),
                       itemBuilder: (_, idx) {
                         final item = _queue[idx];
                         return ListTile(
                           dense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                           leading: CircleAvatar(
                             radius: 13,
-                            backgroundColor: const Color(0xFF255784).withOpacity(0.55),
+                            backgroundColor: Colors.white.withOpacity(0.12),
                             child: Text(
                               '${idx + 1}',
                               style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
@@ -1415,7 +1431,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                             item.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                           ),
                           subtitle: Text(
                             item.errorMessage != null
@@ -1520,13 +1536,13 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
         return const SizedBox(
           width: 14,
           height: 14,
-          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF38BDF8)),
+          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
         );
       case _QueueItemStatus.pending:
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
           decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.08),
+            color: Colors.white.withOpacity(0.10),
             borderRadius: BorderRadius.circular(8),
           ),
           child: const Text('Pendente', style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
@@ -1543,7 +1559,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
         decoration: BoxDecoration(
           color: onTap != null ? Colors.white.withOpacity(0.12) : Colors.white.withOpacity(0.04),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.white.withOpacity(0.18)),
+          border: Border.all(color: Colors.white.withOpacity(0.22)),
         ),
         child: Icon(icon, size: 16, color: onTap != null ? Colors.white : Colors.white30),
       ),
@@ -1558,15 +1574,79 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: const Color(0xFF255784).withOpacity(0.45),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.45)),
+            color: Colors.white.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white.withOpacity(0.24), width: 0.8),
           ),
           child: Text(
             token,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF7DD3FC)),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFrostedCard({
+    required Widget child,
+    EdgeInsetsGeometry? padding,
+    Color? borderColor,
+    double borderWidth = 1.0,
+  }) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Colors.white.withOpacity(0.18),
+                const Color(0xFF0F172A).withOpacity(0.48),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: borderColor ?? Colors.white.withOpacity(0.24),
+              width: borderWidth,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.20),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(String title, IconData icon, {Widget? trailing}) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6, right: 2, bottom: 8, top: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 13, color: Colors.white.withOpacity(0.60)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white.withOpacity(0.55),
+                letterSpacing: 0.6,
+              ),
+            ),
+          ),
+          if (trailing != null) trailing,
+        ],
       ),
     );
   }

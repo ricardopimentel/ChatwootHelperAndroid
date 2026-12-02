@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../core/motion/expressive_motion.dart';
 
 class MediaViewerDialog extends StatefulWidget {
   final List<String> mediaUrls;
@@ -27,7 +28,7 @@ class MediaViewerDialog extends StatefulWidget {
 
     final validIndex = initialIndex.clamp(0, urls.length - 1);
 
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.95),
       builder: (_) => MediaViewerDialog(

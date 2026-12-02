@@ -1,5 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../core/motion/expressive_motion.dart';
 import '../core/services/mass_sender_bridge.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/share_intent_service.dart';
@@ -104,7 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final targetConv = active.isNotEmpty ? active.first : convs.first;
         Navigator.push(
           context,
-          MaterialPageRoute(
+          ExpressivePageRoute(
             builder: (_) => ChatDetailScreen(conversation: targetConv),
           ),
         );
@@ -152,7 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       Navigator.push(
         context,
-        MaterialPageRoute(
+        ExpressivePageRoute(
           builder: (_) => ChatDetailScreen(conversation: targetConv!),
         ),
       );
@@ -174,12 +176,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openShareTarget(List<SharedMediaItem> items) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ShareTargetScreen(sharedItems: items),
-      ),
-    );
+    ShareTargetScreen.show(context, items);
   }
 
   final List<Widget> _pages = const [
@@ -265,10 +262,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
                     return Stack(
                       children: [
-                        // Pílula com animação suave de deslizamento no tom de azul das mensagens
+                        // Pílula com física orgânica de mola M3 Expressive (visual original intacto)
                         AnimatedPositioned(
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeInOutCubic,
+                          duration: ExpressiveSprings.defaultSpatialDuration,
+                          curve: ExpressiveSprings.defaultSpatial,
                           left: (_currentIndex * itemWidth) + ((itemWidth - pillWidth) / 2),
                           top: pillTop,
                           width: pillWidth,
@@ -299,34 +296,36 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
 
-                        // Linha dos itens de navegação
-                        Row(
-                          children: [
-                            _buildNavPillItem(
-                              index: 0,
-                              icon: Icons.chat_bubble_outline_rounded,
-                              activeIcon: Icons.chat_bubble_rounded,
-                              label: 'Chats',
-                            ),
-                            _buildNavPillItem(
-                              index: 1,
-                              icon: Icons.access_time_rounded,
-                              activeIcon: Icons.alarm_rounded,
-                              label: 'Lembretes',
-                            ),
-                            _buildNavPillItem(
-                              index: 2,
-                              icon: Icons.send_time_extension_outlined,
-                              activeIcon: Icons.send_time_extension_rounded,
-                              label: 'Disparos',
-                            ),
-                            _buildNavPillItem(
-                              index: 3,
-                              icon: Icons.settings_outlined,
-                              activeIcon: Icons.settings_rounded,
-                              label: 'Ajustes',
-                            ),
-                          ],
+                        // Linha dos itens de navegação (com física de empurrar vizinhos)
+                        ExpressiveButtonGroup(
+                          child: Row(
+                            children: [
+                              _buildNavPillItem(
+                                index: 0,
+                                icon: Icons.chat_bubble_outline_rounded,
+                                activeIcon: Icons.chat_bubble_rounded,
+                                label: 'Chats',
+                              ),
+                              _buildNavPillItem(
+                                index: 1,
+                                icon: Icons.access_time_rounded,
+                                activeIcon: Icons.alarm_rounded,
+                                label: 'Lembretes',
+                              ),
+                              _buildNavPillItem(
+                                index: 2,
+                                icon: Icons.send_time_extension_outlined,
+                                activeIcon: Icons.send_time_extension_rounded,
+                                label: 'Disparos',
+                              ),
+                              _buildNavPillItem(
+                                index: 3,
+                                icon: Icons.settings_outlined,
+                                activeIcon: Icons.settings_rounded,
+                                label: 'Ajustes',
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     );
@@ -350,13 +349,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final isSelected = _currentIndex == index;
 
     return Expanded(
-      child: GestureDetector(
+      child: ExpressiveGroupItem(
+        index: index,
+        pushDistance: 6.0,
+        pressedScaleX: 1.07,
+        pressedScaleY: 0.94,
         onTap: () {
           if (_currentIndex != index) {
             setState(() => _currentIndex = index);
           }
         },
-        behavior: HitTestBehavior.opaque,
         child: Container(
           color: Colors.transparent,
           height: 64,
@@ -371,10 +373,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   clipBehavior: Clip.none,
                   alignment: Alignment.center,
                   children: [
-                    Icon(
-                      isSelected ? activeIcon : icon,
-                      size: 22,
-                      color: isSelected ? const Color(0xFF38BDF8) : Colors.white,
+                    AnimatedScale(
+                      scale: isSelected ? 1.08 : 1.0,
+                      duration: ExpressiveSprings.fastSpatialDuration,
+                      curve: ExpressiveSprings.fastSpatial,
+                      child: Icon(
+                        isSelected ? activeIcon : icon,
+                        size: 22,
+                        color: isSelected ? const Color(0xFF38BDF8) : Colors.white,
+                      ),
                     ),
                     if (badgeCount != null && badgeCount > 0)
                       Positioned(

@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/motion/expressive_motion.dart';
 import '../../core/storage/storage_service.dart';
 import '../../core/storage/messages_cache_service.dart';
 import '../../core/storage/conversations_cache_service.dart';
@@ -26,6 +27,9 @@ import '../../services/gemini_service.dart';
 import '../../services/reminder_service.dart';
 import '../../models/reminder.dart';
 import '../../widgets/audio_player_widget.dart';
+import '../../widgets/emoji_picker_panel.dart';
+import '../../widgets/forward_message_modal.dart';
+import '../../widgets/frosted_modal_shell.dart';
 import '../../widgets/media_viewer_dialog.dart';
 import '../../widgets/reminder_editor_sheet.dart';
 import '../../widgets/video_player_widget.dart';
@@ -40,9 +44,9 @@ class FormattedMentionTextEditingController extends TextEditingController {
   final List<Map<String, dynamic>> Function() getMentionedAgents;
   final List<Map<String, dynamic>> Function() getInboxAgents;
 
-  // Regex combinada para formatação estilo WhatsApp (preservando 100% dos caracteres para não deslocar o cursor)
+  // Regex combinada para formatação Markdown + WhatsApp (preservando 100% dos caracteres para não deslocar o cursor)
   static final RegExp _waFormatRegex = RegExp(
-    r'(```[\s\S]+?```)|(`[^`\n]+`)|(\*(?!\s)[^*\n]+?(?<!\s)\*)|(_(?!\s)[^_\n]+?(?<!\s)_)|(~(?!\s)[^~\n]+?(?<!\s)~)',
+    r'(```[\s\S]+?```)|(`[^`\n]+`)|(\*\*(?!\s)[\s\S]+?(?<!\s)\*\*)|(\*(?!\s)[^*\n]+?(?<!\s)\*)|(~~(?!\s)[^~\n]+?(?<!\s)~~)|(~(?!\s)[^~\n]+?(?<!\s)~)|((?<![a-zA-Z0-9])_(?!\s)[^_\n]+?(?<!\s)_(?![a-zA-Z0-9]))',
   );
 
   FormattedMentionTextEditingController({
@@ -120,22 +124,32 @@ class FormattedMentionTextEditingController extends TextEditingController {
         spans.add(TextSpan(text: '`', style: markerStyle));
         spans.add(TextSpan(text: inner, style: codeStyle));
         spans.add(TextSpan(text: '`', style: markerStyle));
-      } else if (match.group(3) != null && full.length >= 2) {
-        // *negrito*
+      } else if (match.group(3) != null && full.length >= 4) {
+        // **negrito** (Markdown)
+        final inner = full.substring(2, full.length - 2);
+        final boldStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
+        spans.add(TextSpan(text: '**', style: markerStyle));
+        spans.addAll(_buildWhatsAppFormattedSpans(inner, boldStyle, depth: depth + 1));
+        spans.add(TextSpan(text: '**', style: markerStyle));
+      } else if (match.group(4) != null && full.length >= 2) {
+        // *negrito* (WhatsApp)
         final inner = full.substring(1, full.length - 1);
         final boldStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
         spans.add(TextSpan(text: '*', style: markerStyle));
         spans.addAll(_buildWhatsAppFormattedSpans(inner, boldStyle, depth: depth + 1));
         spans.add(TextSpan(text: '*', style: markerStyle));
-      } else if (match.group(4) != null && full.length >= 2) {
-        // _itálico_
-        final inner = full.substring(1, full.length - 1);
-        final italicStyle = baseStyle.copyWith(fontStyle: FontStyle.italic);
-        spans.add(TextSpan(text: '_', style: markerStyle));
-        spans.addAll(_buildWhatsAppFormattedSpans(inner, italicStyle, depth: depth + 1));
-        spans.add(TextSpan(text: '_', style: markerStyle));
-      } else if (match.group(5) != null && full.length >= 2) {
-        // ~tachado~
+      } else if (match.group(5) != null && full.length >= 4) {
+        // ~~tachado~~ (Markdown)
+        final inner = full.substring(2, full.length - 2);
+        final strikeStyle = baseStyle.copyWith(
+          decoration: TextDecoration.lineThrough,
+          decorationColor: baseStyle.color ?? Colors.white,
+        );
+        spans.add(TextSpan(text: '~~', style: markerStyle));
+        spans.addAll(_buildWhatsAppFormattedSpans(inner, strikeStyle, depth: depth + 1));
+        spans.add(TextSpan(text: '~~', style: markerStyle));
+      } else if (match.group(6) != null && full.length >= 2) {
+        // ~tachado~ (WhatsApp)
         final inner = full.substring(1, full.length - 1);
         final strikeStyle = baseStyle.copyWith(
           decoration: TextDecoration.lineThrough,
@@ -144,6 +158,13 @@ class FormattedMentionTextEditingController extends TextEditingController {
         spans.add(TextSpan(text: '~', style: markerStyle));
         spans.addAll(_buildWhatsAppFormattedSpans(inner, strikeStyle, depth: depth + 1));
         spans.add(TextSpan(text: '~', style: markerStyle));
+      } else if (match.group(7) != null && full.length >= 2) {
+        // _itálico_
+        final inner = full.substring(1, full.length - 1);
+        final italicStyle = baseStyle.copyWith(fontStyle: FontStyle.italic);
+        spans.add(TextSpan(text: '_', style: markerStyle));
+        spans.addAll(_buildWhatsAppFormattedSpans(inner, italicStyle, depth: depth + 1));
+        spans.add(TextSpan(text: '_', style: markerStyle));
       } else {
         spans.add(TextSpan(text: full, style: baseStyle));
       }
@@ -265,7 +286,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   bool _isPrivateMode = false;
   bool _showActionToolbar = false;
   bool _showEmojiPicker = false;
-  int _activeEmojiCategory = 0;
   late String _currentStatus;
   String? _currentAssigneeName;
   int? _currentAssigneeId;
@@ -754,7 +774,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           if (isImage && file.path != null && mounted) {
             final editResult = await Navigator.push<ImageEditorResult>(
               context,
-              MaterialPageRoute(
+              ExpressivePageRoute(
                 builder: (_) => ImageEditorScreen(imageFile: File(file.path!)),
               ),
             );
@@ -766,11 +786,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               );
               setState(() {
                 _pendingAttachments.add(newPlatformFile);
-                if (editResult.caption.isNotEmpty) {
-                  _messageController.text = editResult.caption;
-                }
               });
-              await _handleSendMessage();
               return;
             } else {
               // Cancelou a edição
@@ -796,7 +812,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (file.path == null) return;
     final editResult = await Navigator.push<ImageEditorResult>(
       context,
-      MaterialPageRoute(
+      ExpressivePageRoute(
         builder: (_) => ImageEditorScreen(
           imageFile: File(file.path!),
           initialCaption: _messageController.text,
@@ -1138,7 +1154,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _confirmDeleteMessage(Message msg) {
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => AlertDialog(
@@ -1189,7 +1205,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _confirmDeleteMultipleMessages(List<Message> msgs) {
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => AlertDialog(
@@ -1249,21 +1265,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _openForwardDialogWithContent(String content) {
     setState(() => _selectedMessageIds.clear());
-    showModalBottomSheet(
+    showExpressiveModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withOpacity(0.30),
-      builder: (ctx) => _ForwardMessageModal(
+      builder: (ctx) => ForwardMessageModal(
         accountId: widget.conversation.accountId,
         currentConversationId: widget.conversation.id,
+        currentInboxId: widget.conversation.inboxId,
         messageContent: content,
       ),
     );
   }
 
   void _openAssignAgentDialog() {
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (ctx) => _AssignAgentDialog(
@@ -1288,96 +1303,75 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _openOptionsMenu() {
-    showGeneralDialog(
+    showExpressiveAnchoredMenu<void>(
       context: context,
-      barrierDismissible: true,
+      alignment: Alignment.topRight,
+      margin: const EdgeInsets.only(top: 52, right: 12),
       barrierLabel: 'Mais opções',
-      barrierColor: Colors.black.withOpacity(0.30),
-      transitionDuration: const Duration(milliseconds: 240),
-      pageBuilder: (ctx, anim1, anim2) {
-        final topPad = MediaQuery.of(context).padding.top;
-        return Stack(
-          children: [
-            Positioned(
-              top: topPad + 48,
-              right: 12,
-              child: FadeTransition(
-                opacity: anim1,
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.80, end: 1.0).animate(
-                    CurvedAnimation(
-                      parent: anim1,
-                      curve: Curves.easeOutBack,
-                    ),
-                  ),
-                  alignment: Alignment.topRight,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(
-                        width: 230,
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Colors.white.withOpacity(0.18),
-                              const Color(0xFF0F172A).withOpacity(0.45),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.25),
-                              blurRadius: 20,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _buildTelegramMenuItem(
-                                icon: Icons.alarm_add_rounded,
-                                label: 'Lembretes do Contato',
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  ContactRemindersSheet.show(context, widget.conversation.contact);
-                                },
-                              ),
-                              _buildTelegramMenuItem(
-                                icon: Icons.person_add_alt_1_rounded,
-                                label: 'Atribuir Atendente',
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  _openAssignAgentDialog();
-                                },
-                              ),
-                              _buildTelegramMenuItem(
-                                icon: Icons.info_outline_rounded,
-                                label: 'Informações do Contato',
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  _openContactInfoModal();
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+      barrierColor: Colors.black.withOpacity(0.28),
+      builder: (ctx) => ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          child: Container(
+            width: 236,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.14),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.28),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
                 ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExpressiveStaggerItem(
+                    index: 0,
+                    child: _buildTelegramMenuItem(
+                      icon: Icons.alarm_add_rounded,
+                      label: 'Lembretes do Contato',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        ContactRemindersSheet.show(context, widget.conversation.contact);
+                      },
+                    ),
+                  ),
+                  ExpressiveStaggerItem(
+                    index: 1,
+                    child: _buildTelegramMenuItem(
+                      icon: Icons.person_add_alt_1_rounded,
+                      label: 'Atribuir Atendente',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openAssignAgentDialog();
+                      },
+                    ),
+                  ),
+                  ExpressiveStaggerItem(
+                    index: 2,
+                    child: _buildTelegramMenuItem(
+                      icon: Icons.info_outline_rounded,
+                      label: 'Informações do Contato',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openContactInfoModal();
+                      },
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ),
     );
   }
 
@@ -1386,23 +1380,31 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     required String label,
     required VoidCallback onTap,
   }) {
-    return InkWell(
+    return ExpressivePressable(
       onTap: onTap,
-      splashColor: Colors.white.withOpacity(0.08),
-      highlightColor: Colors.white.withOpacity(0.05),
+      pressedScale: 0.96,
+      enableHaptic: true,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
-            Icon(icon, color: Colors.white, size: 21),
-            const SizedBox(width: 14),
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.7),
+              ),
+              child: Icon(icon, color: Colors.white, size: 18),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 label,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w400,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
                   letterSpacing: 0.1,
                 ),
               ),
@@ -1449,276 +1451,249 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     int activeTab = 0;
 
-    showModalBottomSheet(
+    showExpressiveModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
-          return ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                height: MediaQuery.of(ctx).size.height * 0.88,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Colors.white.withOpacity(0.18),
-                      const Color(0xFF0F172A).withOpacity(0.48),
-                    ],
+          final contactSub = (contact.phoneNumber != null && contact.phoneNumber!.trim().isNotEmpty)
+              ? contact.phoneNumber!.trim()
+              : inboxName;
+          return FrostedModalShell(
+            icon: Icons.person_outline_rounded,
+            title: 'Dados do Contato',
+            subtitle: contactSub,
+            height: MediaQuery.of(ctx).size.height * 0.88,
+            expandBody: true,
+            onClose: () => Navigator.pop(ctx),
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      if (contact.thumbnail != null && contact.thumbnail!.isNotEmpty) {
+                        MediaViewerDialog.show(context, mediaUrl: contact.thumbnail!, title: contact.name);
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withOpacity(0.26), width: 1.2),
+                      ),
+                      child: CircleAvatar(
+                        radius: 44,
+                        backgroundColor: Colors.white.withOpacity(0.14),
+                        backgroundImage: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
+                            ? CachedNetworkImageProvider(contact.thumbnail!)
+                            : null,
+                        child: (contact.thumbnail == null || contact.thumbnail!.isEmpty)
+                            ? Text(
+                                _getInitials(contact.name),
+                                style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white),
+                              )
+                            : null,
+                      ),
+                    ),
                   ),
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                  border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, -4)),
-                  ],
-                ),
-                child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 10),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text(
-                        'Dados do Contato',
-                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, color: Colors.white),
+                      Flexible(
+                        child: Text(
+                          _currentContactName,
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
+                          textAlign: TextAlign.center,
+                        ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
-                        onPressed: () => Navigator.pop(ctx),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => _showEditContactNameDialog(context, setModalState),
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                          ),
+                          child: const Icon(Icons.edit_rounded, size: 15, color: Colors.white),
+                        ),
                       ),
                     ],
                   ),
-                ),
-                Divider(height: 1, color: Colors.white.withOpacity(0.12)),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                  if (contact.phoneNumber != null && contact.phoneNumber!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        GestureDetector(
-                          onTap: () {
-                            if (contact.thumbnail != null && contact.thumbnail!.isNotEmpty) {
-                              MediaViewerDialog.show(context, mediaUrl: contact.thumbnail!, title: contact.name);
-                            }
+                        Text(
+                          contact.phoneNumber!,
+                          style: TextStyle(fontSize: 13.5, color: Colors.white.withOpacity(0.85), fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () async {
+                            final phone = contact.phoneNumber!.trim();
+                            await Clipboard.setData(ClipboardData(text: phone));
+                            HapticFeedback.lightImpact();
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text('Número copiado: $phone'),
+                                backgroundColor: const Color(0xFF10B981),
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
                           },
-                          child: CircleAvatar(
-                            radius: 46,
-                            backgroundColor: const Color(0xFF2563EB),
-                            backgroundImage: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
-                                ? CachedNetworkImageProvider(contact.thumbnail!)
-                                : null,
-                            child: (contact.thumbnail == null || contact.thumbnail!.isEmpty)
-                                ? Text(
-                                    _getInitials(contact.name),
-                                    style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: Colors.white),
-                                  )
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                _currentContactName,
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
-                                textAlign: TextAlign.center,
-                              ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
                             ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(20),
-                              onTap: () => _showEditContactNameDialog(context, setModalState),
-                              child: Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.copy_rounded, size: 13, color: Colors.white),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Copiar',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
                                 ),
-                                child: const Icon(Icons.edit_rounded, size: 15, color: Colors.white),
-                              ),
+                              ],
                             ),
-                          ],
-                        ),
-                        if (contact.phoneNumber != null && contact.phoneNumber!.trim().isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                contact.phoneNumber!,
-                                style: TextStyle(fontSize: 13.5, color: Colors.white.withOpacity(0.85), fontWeight: FontWeight.w500),
-                              ),
-                              const SizedBox(width: 8),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () async {
-                                  final phone = contact.phoneNumber!.trim();
-                                  await Clipboard.setData(ClipboardData(text: phone));
-                                  HapticFeedback.lightImpact();
-                                  if (!mounted) return;
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('Número copiado: $phone'),
-                                      backgroundColor: const Color(0xFF10B981),
-                                      duration: const Duration(seconds: 2),
-                                    ),
-                                  );
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.10),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.copy_rounded, size: 13, color: Color(0xFF38BDF8)),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'Copiar',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.06),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: Colors.white.withOpacity(0.14)),
-                            boxShadow: [
-                              BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 10, offset: const Offset(0, 4)),
-                            ],
-                          ),
-                          child: Column(
-                            children: [
-                              _buildInfoRow('Caixa de Entrada', inboxName, const Color(0xFF059669)),
-                              Divider(height: 16, color: Colors.white.withOpacity(0.08)),
-                              _buildInfoRow('Atendente', _currentAssigneeName ?? 'Não atribuído', const Color(0xFF8B5CF6)),
-                              Divider(height: 16, color: Colors.white.withOpacity(0.08)),
-                              _buildInfoRow('Status', _currentStatus == 'resolved' ? 'Resolvido' : 'Aberto', const Color(0xFF38BDF8)),
-                            ],
                           ),
                         ),
-                        const SizedBox(height: 20),
-                        // Abas de Mídia
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildMediaTabButton(0, 'Mídias (${mediaList.length})', activeTab, () => setModalState(() => activeTab = 0)),
-                            _buildMediaTabButton(1, 'Docs (${docsList.length})', activeTab, () => setModalState(() => activeTab = 1)),
-                            _buildMediaTabButton(2, 'Áudios (${audioList.length})', activeTab, () => setModalState(() => activeTab = 2)),
-                            _buildMediaTabButton(3, 'Links (${linksList.length})', activeTab, () => setModalState(() => activeTab = 3)),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        if (activeTab == 0)
-                          mediaList.isEmpty
-                              ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhuma mídia encontrada', style: TextStyle(color: Color(0xFF94A3B8))))
-                              : GridView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 6, mainAxisSpacing: 6),
-                                  itemCount: mediaList.length,
-                                  itemBuilder: (c, i) => GestureDetector(
-                                    onTap: () {
-                                      final allUrls = mediaList.map((m) => m.dataUrl).toList();
-                                      MediaViewerDialog.show(
-                                        context,
-                                        mediaUrls: allUrls,
-                                        initialIndex: i,
-                                        title: 'Mídia ${i + 1} de ${allUrls.length}',
-                                      );
-                                    },
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: CachedNetworkImage(
-                                        imageUrl: mediaList[i].dataUrl,
-                                        fit: BoxFit.cover,
-                                        placeholder: (_, __) => Container(color: const Color(0xFF1E293B)),
-                                        errorWidget: (_, __, ___) => const Icon(Icons.broken_image_rounded, size: 24, color: Color(0xFF64748B)),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        if (activeTab == 1)
-                          docsList.isEmpty
-                              ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum documento encontrado', style: TextStyle(color: Color(0xFF94A3B8))))
-                              : ListView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: docsList.length,
-                                  itemBuilder: (c, i) {
-                                    final docName = docsList[i].dataUrl.split('/').last.split('?').first;
-                                    return ListTile(
-                                      dense: true,
-                                      leading: const Icon(Icons.insert_drive_file_rounded, color: Color(0xFF38BDF8)),
-                                      title: Text(docName, style: const TextStyle(color: Colors.white, fontSize: 13)),
-                                      trailing: const Icon(Icons.download_rounded, color: Color(0xFF38BDF8), size: 18),
-                                      onTap: () => _openOrDownloadDocument(docsList[i].dataUrl, docName),
-                                    );
-                                  },
-                                ),
-                        if (activeTab == 2)
-                          audioList.isEmpty
-                              ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum áudio encontrado', style: TextStyle(color: Color(0xFF94A3B8))))
-                              : ListView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: audioList.length,
-                                  itemBuilder: (c, i) => AudioPlayerWidget(audioUrl: audioList[i].dataUrl, isOutgoing: false),
-                                ),
-                        if (activeTab == 3)
-                          linksList.isEmpty
-                              ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum link encontrado', style: TextStyle(color: Color(0xFF94A3B8))))
-                              : ListView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: linksList.length,
-                                  itemBuilder: (c, i) => ListTile(
-                                    dense: true,
-                                    leading: const Icon(Icons.link_rounded, color: Color(0xFF38BDF8)),
-                                    title: Text(linksList[i], style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5)),
-                                    onTap: () async {
-                                      try {
-                                        await launchUrl(Uri.parse(linksList[i]), mode: LaunchMode.externalApplication);
-                                      } catch (_) {}
-                                    },
-                                  ),
-                                ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white.withOpacity(0.16)),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildInfoRow('Caixa de Entrada', inboxName, const Color(0xFF059669)),
+                        Divider(height: 16, color: Colors.white.withOpacity(0.10)),
+                        _buildInfoRow('Atendente', _currentAssigneeName ?? 'Não atribuído', const Color(0xFF8B5CF6)),
+                        Divider(height: 16, color: Colors.white.withOpacity(0.10)),
+                        _buildInfoRow('Status', _currentStatus == 'resolved' ? 'Resolvido' : 'Aberto', Colors.white),
                       ],
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 20),
+                  // Abas de Mídia
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _buildMediaTabButton(0, 'Mídias (${mediaList.length})', activeTab, () => setModalState(() => activeTab = 0)),
+                      _buildMediaTabButton(1, 'Docs (${docsList.length})', activeTab, () => setModalState(() => activeTab = 1)),
+                      _buildMediaTabButton(2, 'Áudios (${audioList.length})', activeTab, () => setModalState(() => activeTab = 2)),
+                      _buildMediaTabButton(3, 'Links (${linksList.length})', activeTab, () => setModalState(() => activeTab = 3)),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (activeTab == 0)
+                    mediaList.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhuma mídia encontrada', style: TextStyle(color: Color(0xFFCBD5E1))))
+                        : GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 6, mainAxisSpacing: 6),
+                            itemCount: mediaList.length,
+                            itemBuilder: (c, i) => GestureDetector(
+                              onTap: () {
+                                final allUrls = mediaList.map((m) => m.dataUrl).toList();
+                                MediaViewerDialog.show(
+                                  context,
+                                  mediaUrls: allUrls,
+                                  initialIndex: i,
+                                  title: 'Mídia ${i + 1} de ${allUrls.length}',
+                                );
+                              },
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: CachedNetworkImage(
+                                  imageUrl: mediaList[i].dataUrl,
+                                  fit: BoxFit.cover,
+                                  placeholder: (_, __) => Container(color: Colors.white.withOpacity(0.08)),
+                                  errorWidget: (_, __, ___) => const Icon(Icons.broken_image_rounded, size: 24, color: Color(0xFF94A3B8)),
+                                ),
+                              ),
+                            ),
+                          ),
+                  if (activeTab == 1)
+                    docsList.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum documento encontrado', style: TextStyle(color: Color(0xFFCBD5E1))))
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: docsList.length,
+                            itemBuilder: (c, i) {
+                              final docName = docsList[i].dataUrl.split('/').last.split('?').first;
+                              return ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.insert_drive_file_rounded, color: Colors.white),
+                                title: Text(docName, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                                trailing: const Icon(Icons.download_rounded, color: Colors.white70, size: 18),
+                                onTap: () => _openOrDownloadDocument(docsList[i].dataUrl, docName),
+                              );
+                            },
+                          ),
+                  if (activeTab == 2)
+                    audioList.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum áudio encontrado', style: TextStyle(color: Color(0xFFCBD5E1))))
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: audioList.length,
+                            itemBuilder: (c, i) => AudioPlayerWidget(audioUrl: audioList[i].dataUrl, isOutgoing: false),
+                          ),
+                  if (activeTab == 3)
+                    linksList.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum link encontrado', style: TextStyle(color: Color(0xFFCBD5E1))))
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: linksList.length,
+                            itemBuilder: (c, i) => ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.link_rounded, color: Colors.white),
+                              title: Text(
+                                linksList[i],
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  decoration: TextDecoration.underline,
+                                  decorationColor: Colors.white54,
+                                ),
+                              ),
+                              onTap: () async {
+                                try {
+                                  await launchUrl(Uri.parse(linksList[i]), mode: LaunchMode.externalApplication);
+                                } catch (_) {}
+                              },
+                            ),
+                          ),
+                ],
+              ),
             ),
-          ),
-        ),
-      );
-    },
-  ),
-);
+          );
+        },
+      ),
+    );
   }
 
   Widget _buildInfoRow(String label, String value, [Color? badgeColor]) {
@@ -1749,10 +1724,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: isActive ? const Color(0xFF2563EB) : Colors.white.withOpacity(0.08),
+          color: isActive ? const Color(0xFF255784) : Colors.white.withOpacity(0.08),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isActive ? const Color(0xFF60A5FA) : Colors.white.withOpacity(0.12),
+            color: isActive ? const Color(0xFF3A75A4) : Colors.white.withOpacity(0.16),
             width: 0.8,
           ),
         ),
@@ -1772,7 +1747,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final newStatus = _currentStatus == 'resolved' ? 'open' : 'resolved';
     final actionText = newStatus == 'resolved' ? 'resolver' : 'reabrir';
 
-    final confirm = await showDialog<bool>(
+    final confirm = await showExpressiveDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A).withOpacity(0.88),
@@ -1811,7 +1786,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _showEditContactNameDialog(BuildContext parentContext, void Function(void Function()) setModalState) {
     final textController = TextEditingController(text: _currentContactName);
-    showDialog(
+    showExpressiveDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.35),
       builder: (dlgCtx) => Dialog(
@@ -1934,10 +1909,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _openGeminiDialog() {
-    showModalBottomSheet(
+    showExpressiveModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => _GeminiAssistantModal(
         conversationId: widget.conversation.id,
         messages: _messages,
@@ -1963,7 +1937,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         MediaQuery.of(context).viewInsets.bottom +
         (_activeMentionedAgents.isNotEmpty ? 28.0 : 0.0) +
         (_showActionToolbar ? 52.0 : 0.0) +
-        ((_showActionToolbar && _showEmojiPicker) ? 220.0 : 0.0) +
+        ((_showActionToolbar && _showEmojiPicker) ? 280.0 : 0.0) +
         (_pendingAttachments.isNotEmpty ? 60.0 : 0.0) +
         (_replyingToMessage != null ? 52.0 : 0.0) +
         (_editingMessage != null ? 48.0 : 0.0) +
@@ -2504,135 +2478,120 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                           ),
                         ),
 
-                      // Barra de Ferramentas (Toolbar aberta pelo botão + com microfone para gravação)
-                      if (_showActionToolbar && !_isRecordingAudio)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: const BoxDecoration(
-                            color: Color(0x22000000),
-                            border: Border(bottom: BorderSide(color: Color(0x2238BDF8))),
-                          ),
-                          child: Row(
-                            children: [
-                              _buildToolbarButton('B', () => _wrapTextFormatting('*', '*'), isBold: true),
-                              _buildToolbarButton('I', () => _wrapTextFormatting('_', '_'), isItalic: true),
-                              _buildToolbarButton('S', () => _wrapTextFormatting('~', '~')),
-                              _buildToolbarButton('</>', () => _wrapTextFormatting('`', '`')),
-                              Container(width: 1, height: 18, color: const Color(0x4438BDF8), margin: const EdgeInsets.symmetric(horizontal: 4)),
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                icon: const Icon(Icons.attach_file_rounded, color: Color(0xFF38BDF8), size: 22),
-                                tooltip: 'Anexar Arquivo',
-                                onPressed: _pickFiles,
-                              ),
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                icon: const Icon(Icons.mic_rounded, color: Color(0xFF38BDF8), size: 22),
-                                tooltip: 'Gravar Áudio',
-                                onPressed: _startAudioRecording,
-                              ),
-                              GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    _showEmojiPicker = !_showEmojiPicker;
-                                  });
-                                  _scrollToBottom();
-                                },
-                                behavior: HitTestBehavior.opaque,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: _showEmojiPicker ? const Color(0xFF2563EB).withOpacity(0.35) : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: _showEmojiPicker ? Border.all(color: const Color(0xFF38BDF8), width: 0.9) : null,
-                                  ),
-                                  child: const Text('😀', style: TextStyle(fontSize: 19)),
-                                ),
-                              ),
-                              const Spacer(),
-                              GestureDetector(
-                                onTap: _openGeminiDialog,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)]),
-                                    borderRadius: BorderRadius.circular(16),
-                                    boxShadow: const [BoxShadow(color: Color(0x668B5CF6), blurRadius: 8, offset: Offset(0, 2))],
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: const [
-                                      Icon(Icons.auto_awesome, color: Colors.white, size: 14),
-                                      SizedBox(width: 4),
-                                      Text('IA', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white)),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                      // Seletor de Emojis
-                      if (_showActionToolbar && _showEmojiPicker && !_isRecordingAudio)
-                        Container(
-                          height: 220,
-                          decoration: const BoxDecoration(
-                            color: Color(0x33070C18),
-                            border: Border(bottom: BorderSide(color: Color(0x2238BDF8))),
-                          ),
-                          child: Column(
-                            children: [
-                              Container(
-                                height: 38,
-                                decoration: const BoxDecoration(
-                                  color: Color(0x220F172A),
-                                  border: Border(bottom: BorderSide(color: Color(0x2238BDF8), width: 0.8)),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                                  children: [
-                                    _buildEmojiCategoryTab(0, '😀'),
-                                    _buildEmojiCategoryTab(1, '👍'),
-                                    _buildEmojiCategoryTab(2, '❤️'),
-                                    _buildEmojiCategoryTab(3, '🐶'),
-                                    _buildEmojiCategoryTab(4, '🍔'),
-                                    _buildEmojiCategoryTab(5, '💡'),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                child: GridView.builder(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 7,
-                                    mainAxisSpacing: 4,
-                                    crossAxisSpacing: 4,
-                                  ),
-                                  itemCount: _getEmojisForCategory(_activeEmojiCategory).length,
-                                  itemBuilder: (ctx, idx) {
-                                    final emoji = _getEmojisForCategory(_activeEmojiCategory)[idx];
-                                    return GestureDetector(
-                                      onTap: () {
-                                        if (_selectedMessage != null) {
-                                          _reactToMessage(_selectedMessage!, emoji);
-                                        } else {
-                                          _insertEmoji(emoji);
-                                        }
-                                      },
-                                      behavior: HitTestBehavior.opaque,
-                                      child: Center(
-                                        child: Text(emoji, style: const TextStyle(fontSize: 22)),
+                      // Barra de Ferramentas + Seletor de Emojis com expansão orgânica M3 Expressive
+                      AnimatedSize(
+                        duration: ExpressiveSprings.defaultSpatialDuration,
+                        curve: ExpressiveSprings.safeSpatial,
+                        alignment: Alignment.bottomCenter,
+                        child: (_showActionToolbar && !_isRecordingAudio)
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.16),
+                                      border: Border(
+                                        bottom: BorderSide(color: Colors.white.withOpacity(0.14), width: 0.8),
                                       ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                                    ),
+                                    child: ExpressiveButtonGroup(
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: SingleChildScrollView(
+                                              scrollDirection: Axis.horizontal,
+                                              child: Row(
+                                                children: [
+                                                  _buildToolbarButton('B', () => _wrapTextFormatting('*', '*'), isBold: true, tooltip: 'Negrito', groupIndex: 0),
+                                                  const SizedBox(width: 8),
+                                                  _buildToolbarButton('I', () => _wrapTextFormatting('_', '_'), isItalic: true, tooltip: 'Itálico', groupIndex: 1),
+                                                  const SizedBox(width: 8),
+                                                  _buildToolbarButton('S', () => _wrapTextFormatting('~', '~'), isStrike: true, tooltip: 'Tachado', groupIndex: 2),
+                                                  const SizedBox(width: 8),
+                                                  _buildToolbarButton('</>', () => _wrapTextFormatting('`', '`'), fontSize: 11, tooltip: 'Código', groupIndex: 3),
+                                                  Container(
+                                                    width: 1,
+                                                    height: 20,
+                                                    color: Colors.white.withOpacity(0.18),
+                                                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                                                  ),
+                                                  _buildToolbarCircleIconButton(
+                                                    icon: Icons.attach_file_rounded,
+                                                    tooltip: 'Anexar Arquivo',
+                                                    onTap: _pickFiles,
+                                                    groupIndex: 4,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  _buildToolbarCircleButton(
+                                                    tooltip: 'Emojis',
+                                                    isActive: _showEmojiPicker,
+                                                    groupIndex: 5,
+                                                    onTap: () {
+                                                      HapticFeedback.lightImpact();
+                                                      setState(() {
+                                                        _showEmojiPicker = !_showEmojiPicker;
+                                                      });
+                                                      _scrollToBottom();
+                                                    },
+                                                    child: const Text('😀', style: TextStyle(fontSize: 17)),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          ExpressiveGroupItem(
+                                            index: 6,
+                                            pushDistance: 6.5,
+                                            pressedScaleX: 1.07,
+                                            pressedScaleY: 0.93,
+                                            onTap: _openGeminiDialog,
+                                            child: Container(
+                                              height: 36,
+                                              padding: const EdgeInsets.symmetric(horizontal: 13),
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)]),
+                                                borderRadius: BorderRadius.circular(18),
+                                                border: Border.all(color: Colors.white.withOpacity(0.28), width: 0.9),
+                                                boxShadow: const [BoxShadow(color: Color(0x558B5CF6), blurRadius: 8, offset: Offset(0, 2))],
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(Icons.auto_awesome, color: Colors.white, size: 14),
+                                                  SizedBox(width: 4),
+                                                  Text('IA', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white)),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  AnimatedSize(
+                                    duration: ExpressiveSprings.slowSpatialDuration,
+                                    curve: ExpressiveSprings.safeSpatial,
+                                    alignment: Alignment.bottomCenter,
+                                    child: _showEmojiPicker
+                                        ? EmojiPickerPanel(
+                                            height: 280,
+                                            onEmojiSelected: (emoji) {
+                                              if (_selectedMessage != null) {
+                                                _reactToMessage(_selectedMessage!, emoji);
+                                              } else {
+                                                _insertEmoji(emoji);
+                                              }
+                                            },
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
+                              )
+                            : const SizedBox.shrink(),
+                      ),
 
                       // Barra de Chips de Menções Ativas (@)
                       if (_activeMentionedAgents.isNotEmpty && !_isRecordingAudio)
@@ -2705,7 +2664,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                           child: Row(
                             children: [
-                                GestureDetector(
+                                ExpressivePressable(
                                   onTap: () {
                                     setState(() {
                                       _showActionToolbar = !_showActionToolbar;
@@ -2713,7 +2672,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                     });
                                     _scrollToBottom();
                                   },
-                                  child: Container(
+                                  pressedScale: 0.88,
+                                  enableHaptic: true,
+                                  child: AnimatedContainer(
+                                    duration: ExpressiveSprings.defaultEffectsDuration,
+                                    curve: ExpressiveSprings.defaultEffects,
                                     width: 40,
                                     height: 40,
                                     decoration: BoxDecoration(
@@ -2728,12 +2691,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                         width: 1.4,
                                       ),
                                     ),
-                                    child: Icon(
-                                      _showActionToolbar ? Icons.close_rounded : Icons.add_rounded,
-                                      color: _showActionToolbar
-                                          ? const Color(0xFFEF4444)
-                                          : (_isPrivateMode ? const Color(0xFFC084FC) : const Color(0xFF38BDF8)),
-                                      size: 22,
+                                    child: AnimatedRotation(
+                                      turns: _showActionToolbar ? 0.125 : 0.0,
+                                      duration: ExpressiveSprings.fastSpatialDuration,
+                                      curve: ExpressiveSprings.fastSpatial,
+                                      child: Icon(
+                                        Icons.add_rounded,
+                                        color: _showActionToolbar
+                                            ? const Color(0xFFEF4444)
+                                            : (_isPrivateMode ? const Color(0xFFC084FC) : const Color(0xFF38BDF8)),
+                                        size: 22,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2797,40 +2765,89 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                 ),
                                 const SizedBox(width: 8),
 
-                                // Botão Enviar padrão (sempre presente e visível na barra)
-                                GestureDetector(
-                                  onTap: _handleSendMessage,
-                                  child: Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      gradient: _isPrivateMode
-                                          ? const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)])
-                                          : const LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: [Color(0xFF255784), Color(0xFF3A75A4)],
-                                            ),
-                                      border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.0),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: (_isPrivateMode ? const Color(0xFF8B5CF6) : const Color(0xFF255784)).withOpacity(0.35),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 2),
+                                // Botão Dinâmico: Microfone quando vazio / Enviar quando há texto ou anexos (padrão mensageiros)
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _messageController,
+                                  builder: (context, value, _) {
+                                    final bool showSend = value.text.trim().isNotEmpty ||
+                                        _pendingAttachments.isNotEmpty ||
+                                        _editingMessage != null ||
+                                        _isSending;
+
+                                    return ExpressivePressable(
+                                      onTap: _isSending
+                                          ? null
+                                          : () {
+                                              if (showSend) {
+                                                _handleSendMessage();
+                                              } else {
+                                                HapticFeedback.mediumImpact();
+                                                _startAudioRecording();
+                                              }
+                                            },
+                                      pressedScale: 0.88,
+                                      child: Tooltip(
+                                        message: showSend ? 'Enviar mensagem' : 'Gravar áudio',
+                                        child: AnimatedContainer(
+                                          duration: ExpressiveSprings.defaultEffectsDuration,
+                                          curve: ExpressiveSprings.defaultEffects,
+                                          width: 40,
+                                          height: 40,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            gradient: _isPrivateMode
+                                                ? const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)])
+                                                : const LinearGradient(
+                                                    begin: Alignment.topLeft,
+                                                    end: Alignment.bottomRight,
+                                                    colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                                                  ),
+                                            border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.0),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: (_isPrivateMode ? const Color(0xFF8B5CF6) : const Color(0xFF255784)).withOpacity(0.35),
+                                                blurRadius: 8,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Center(
+                                            child: _isSending
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                  )
+                                                : AnimatedSwitcher(
+                                                    duration: ExpressiveSprings.fastSpatialDuration,
+                                                    switchInCurve: ExpressiveSprings.fastSpatial,
+                                                    switchOutCurve: Curves.easeIn,
+                                                    transitionBuilder: (child, anim) => ScaleTransition(
+                                                      scale: anim,
+                                                      child: RotationTransition(
+                                                        turns: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
+                                                        child: child,
+                                                      ),
+                                                    ),
+                                                    child: showSend
+                                                        ? const Icon(
+                                                            Icons.send_rounded,
+                                                            key: ValueKey('btn_send'),
+                                                            color: Colors.white,
+                                                            size: 19,
+                                                          )
+                                                        : const Icon(
+                                                            Icons.mic_rounded,
+                                                            key: ValueKey('btn_mic'),
+                                                            color: Colors.white,
+                                                            size: 20,
+                                                          ),
+                                                  ),
+                                          ),
                                         ),
-                                      ],
-                                    ),
-                                    child: Center(
-                                      child: _isSending
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : const Icon(Icons.send_rounded, color: Colors.white, size: 19),
-                                    ),
-                                  ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ],
                             ),
@@ -3258,61 +3275,232 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  Widget _buildToolbarButton(String label, VoidCallback onTap, {bool isBold = false, bool isItalic = false}) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), color: Colors.white.withOpacity(0.05)),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: const Color(0xFF38BDF8),
-            fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
-            fontStyle: isItalic ? FontStyle.italic : FontStyle.normal,
+  Widget _buildToolbarCircleButton({
+    required Widget child,
+    required VoidCallback onTap,
+    String? tooltip,
+    bool isActive = false,
+    int? groupIndex,
+  }) {
+    final circle = AnimatedContainer(
+      duration: ExpressiveSprings.defaultEffectsDuration,
+      curve: ExpressiveSprings.defaultEffects,
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: isActive
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+              )
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.white.withOpacity(0.18),
+                  Colors.white.withOpacity(0.06),
+                ],
+              ),
+        border: Border.all(
+          color: isActive ? Colors.white.withOpacity(0.38) : Colors.white.withOpacity(0.24),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.16),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
-        ),
+        ],
       ),
+      child: child,
     );
-  }
-
-  Widget _buildEmojiCategoryTab(int index, String emojiIcon) {
-    final isActive = _activeEmojiCategory == index;
-    return GestureDetector(
-      onTap: () => setState(() => _activeEmojiCategory = index),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: isActive ? const Color(0xFF38BDF8) : Colors.transparent, width: 2.2)),
-        ),
-        child: Text(emojiIcon, style: TextStyle(fontSize: 17, color: isActive ? Colors.white : Colors.white.withOpacity(0.5))),
-      ),
-    );
-  }
-
-  List<String> _getEmojisForCategory(int category) {
-    switch (category) {
-      case 0:
-        return ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥', '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧', '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕'];
-      case 1:
-        return ['👍', '👎', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕', '👇', '☝️', '✋', '🤚', '🖐️', '🖖', '👋', '🤙', '💪', '🦾', '🖕', '✍️', '🙏', '🤝', '👏', '🙌', '👐', '🤲', '🤜', '🤛', '✊', '👊'];
-      case 2:
-        return ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️', '✝️', '☪️', '🕉️', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐', '⛎', '♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐', '♑', '♒', '♓', '🆔', '⚛️', '🉑', '☢️', '☣️', '📴', '📳', '🈶', '🈚', '🈸', '🈺', '🈷️', '✴️', '❇️', '✳️', '‼️', '⁉️', '❓', '❔', '❕', '❗'];
-      case 3:
-        return ['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐮', '🐷', '🐽', '🐸', '🐵', '🙈', '🙉', '🙊', '🐒', '🐔', '🐧', '🐦', '🐤', '🐣', '🐥', '🦆', '🦅', '🦉', '🦇', '🐺', '🐗', '🐴', '🦄', '🐝', '🐛', '🦋', '🐌', '🐞', '🐜', '🦟', '🦗', '🕷️', '🕸️', '🦂', '🐢', '🐍', '🦎', '🦖', '🦕', '🐙', '🦑', '🦐', '🦞', '🦀', '🐡', '🐠', '🐟', '🐬', '🐳', '🐋', '🦈', '🐊'];
-      case 4:
-        return ['🍏', '🍎', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶️', '🌽', '🥕', '🧄', '🧅', '🥔', '🍠', '🥐', '🥯', '🍞', '🥖', '🥨', '🧀', '🥚', '🍳', '🧈', '🥞', '🧇', '🥓', '🥩', '🍗', '🍖', '🦴', '🌭', '🍔', '🍟', '🍕', '🥪', '🥙', '🧆', '🌮', '🌯', '🥗', '🥘', '🥫', '🍝', '🍜', '🍲', '🍛', '🍣', '🍱', '🥟', '🦪', '🍤', '🍙', '🍚', '🍘', '🍥', '🥠', '🥮', '🍢', '🍡', '🍧', '🍨', '🍦', '🥧', '🧁', '🍰', '🎂', '🍮', '🍭', '🍬', '🍫', '🍿', '🍩', '🍪', '🌰', '🥜', '🍯'];
-      case 5:
-      default:
-        return ['💡', '🔦', '🏮', '🪔', '📱', '📲', '💻', '⌨️', '🖥️', '🖨️', '🖱️', '🕹️', '💽', '💾', '💿', '📀', '📼', '📷', '📸', '📹', '🎥', '📽️', '🎞️', '📞', '☎️', '📟', '📠', '📺', '📻', '🎙️', '🎚️', '🎛️', '⏱️', '⏲️', '⏰', '🕰️', '⌛', '⏳', '📡', '🔋', '🔌', '💎', '🔑', '🗝️', '🚪', '🪑', '🛋️', '🛏️', '🛌', '🛍️', '🛒', '🎁', '🎈', '🎏', '🎀', '🪄', '🪅', '🎊', '🎉', '🎎', '🏮', '🎐', '🧧', '✉️', '📩', '📨', '📧', '💌', '📮', '📦', '🏷️', '📄', '📃', '📑', '📊', '📈', '📉', '📜', '📁', '📂', '🗂️', '📅', '📆', '🗓️', '📇', '🗃️', '🗳️', '🗄️', '📋', '📌', '📍', '📎', '🖇️', '📏', '📐', '✂️', '🗃️', '🔒', '🔓', '🔏', '🔐'];
+    final btn = groupIndex != null
+        ? ExpressiveGroupItem(
+            index: groupIndex,
+            pushDistance: 6.5,
+            pressedScaleX: 1.08,
+            pressedScaleY: 0.92,
+            onTap: onTap,
+            child: circle,
+          )
+        : ExpressivePressable(
+            onTap: onTap,
+            pressedScale: 0.88,
+            enableHaptic: true,
+            child: circle,
+          );
+    if (tooltip != null && tooltip.isNotEmpty) {
+      return Tooltip(message: tooltip, child: btn);
     }
+    return btn;
   }
 
-  // Renderiza texto com menções e links clicáveis + Cartão de Prévia
+  Widget _buildToolbarCircleIconButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    String? tooltip,
+    bool isActive = false,
+    int? groupIndex,
+  }) {
+    return _buildToolbarCircleButton(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      tooltip: tooltip,
+      isActive: isActive,
+      groupIndex: groupIndex,
+      child: Icon(icon, color: Colors.white, size: 18),
+    );
+  }
+
+  Widget _buildToolbarButton(
+    String label,
+    VoidCallback onTap, {
+    bool isBold = false,
+    bool isItalic = false,
+    bool isStrike = false,
+    double fontSize = 13.5,
+    String? tooltip,
+    int? groupIndex,
+  }) {
+    return _buildToolbarCircleButton(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      tooltip: tooltip,
+      groupIndex: groupIndex,
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: fontSize,
+          color: Colors.white,
+          fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+          fontStyle: isItalic ? FontStyle.italic : FontStyle.normal,
+          decoration: isStrike ? TextDecoration.lineThrough : TextDecoration.none,
+          decorationColor: Colors.white,
+        ),
+      ),
+    );
+  }
+
+  static final RegExp _messageFormatRegex = RegExp(
+    r'(```[\s\S]+?```)|(`[^`\n]+`)|(\*\*(?!\s)[\s\S]+?(?<!\s)\*\*)|(\*(?!\s)[^*\n]+?(?<!\s)\*)|(~~(?!\s)[^~\n]+?(?<!\s)~~)|(~(?!\s)[^~\n]+?(?<!\s)~)|((?<![a-zA-Z0-9])_(?!\s)[^_\n]+?(?<!\s)_(?![a-zA-Z0-9]))',
+  );
+
+  /// Renderiza formatação Markdown e WhatsApp (**negrito**, *negrito*, _itálico_, ~~tachado~~, ~tachado~, `código`, ```bloco```)
+  List<InlineSpan> _buildFormattedMessageSpans(String input, TextStyle baseStyle, {int depth = 0}) {
+    if (input.isEmpty) return const [];
+    if (depth > 4) return [TextSpan(text: input, style: baseStyle)];
+
+    final matches = _messageFormatRegex.allMatches(input);
+    if (matches.isEmpty) {
+      return [TextSpan(text: input, style: baseStyle)];
+    }
+
+    final spans = <InlineSpan>[];
+    int lastEnd = 0;
+
+    for (final match in matches) {
+      if (match.start > lastEnd) {
+        spans.add(TextSpan(text: input.substring(lastEnd, match.start), style: baseStyle));
+      }
+
+      final full = match.group(0)!;
+      if (match.group(1) != null && full.length >= 6) {
+        // ```bloco de código```
+        var inner = full.substring(3, full.length - 3);
+        if (inner.startsWith('\n')) inner = inner.substring(1);
+        if (inner.endsWith('\n')) inner = inner.substring(0, inner.length - 1);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.32),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.8),
+              ),
+              child: Text(
+                inner,
+                style: baseStyle.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: const Color(0xFFE2E8F0),
+                ),
+              ),
+            ),
+          ),
+        );
+      } else if (match.group(2) != null && full.length >= 2) {
+        // `código inline`
+        final inner = full.substring(1, full.length - 1);
+        spans.add(
+          TextSpan(
+            text: ' $inner ',
+            style: baseStyle.copyWith(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              backgroundColor: Colors.black.withOpacity(0.30),
+              color: const Color(0xFFE2E8F0),
+            ),
+          ),
+        );
+      } else if (match.group(3) != null && full.length >= 4) {
+        // **negrito**
+        final inner = full.substring(2, full.length - 2);
+        final boldStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
+        spans.addAll(_buildFormattedMessageSpans(inner, boldStyle, depth: depth + 1));
+      } else if (match.group(4) != null && full.length >= 2) {
+        // *negrito*
+        final inner = full.substring(1, full.length - 1);
+        final boldStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
+        spans.addAll(_buildFormattedMessageSpans(inner, boldStyle, depth: depth + 1));
+      } else if (match.group(5) != null && full.length >= 4) {
+        // ~~tachado~~
+        final inner = full.substring(2, full.length - 2);
+        final strikeStyle = baseStyle.copyWith(
+          decoration: TextDecoration.lineThrough,
+          decorationColor: baseStyle.color ?? Colors.white,
+        );
+        spans.addAll(_buildFormattedMessageSpans(inner, strikeStyle, depth: depth + 1));
+      } else if (match.group(6) != null && full.length >= 2) {
+        // ~tachado~
+        final inner = full.substring(1, full.length - 1);
+        final strikeStyle = baseStyle.copyWith(
+          decoration: TextDecoration.lineThrough,
+          decorationColor: baseStyle.color ?? Colors.white,
+        );
+        spans.addAll(_buildFormattedMessageSpans(inner, strikeStyle, depth: depth + 1));
+      } else if (match.group(7) != null && full.length >= 2) {
+        // _itálico_
+        final inner = full.substring(1, full.length - 1);
+        final italicStyle = baseStyle.copyWith(fontStyle: FontStyle.italic);
+        spans.addAll(_buildFormattedMessageSpans(inner, italicStyle, depth: depth + 1));
+      } else {
+        spans.add(TextSpan(text: full, style: baseStyle));
+      }
+
+      lastEnd = match.end;
+    }
+
+    if (lastEnd < input.length) {
+      spans.add(TextSpan(text: input.substring(lastEnd), style: baseStyle));
+    }
+
+    return spans;
+  }
+
+  // Renderiza texto com formatação (Markdown/WhatsApp), menções e links clicáveis + Cartão de Prévia
   Widget _buildMessageContentText(String content, {bool isPrivate = false}) {
+    const baseStyle = TextStyle(fontSize: 13, color: Colors.white, height: 1.35);
     final linkRegex = RegExp(r'(https?://[^\s]+)', caseSensitive: false);
     final mentionRegex = RegExp(r'\[@?([^\]]+)\]\(mention://[^\)]+\)');
 
@@ -3330,14 +3518,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     Widget textWidget;
     if (matches.isEmpty) {
-      textWidget = Text(content, style: const TextStyle(fontSize: 13, color: Colors.white, height: 1.35));
+      textWidget = Text.rich(
+        TextSpan(
+          children: _buildFormattedMessageSpans(content, baseStyle),
+          style: baseStyle,
+        ),
+      );
     } else {
       final spans = <InlineSpan>[];
       int lastEnd = 0;
 
       for (final match in matches) {
         if (match.start > lastEnd) {
-          spans.add(TextSpan(text: content.substring(lastEnd, match.start)));
+          spans.addAll(_buildFormattedMessageSpans(content.substring(lastEnd, match.start), baseStyle));
         }
 
         final matchedText = match.group(0)!;
@@ -3405,10 +3598,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       }
 
       if (lastEnd < content.length) {
-        spans.add(TextSpan(text: content.substring(lastEnd)));
+        spans.addAll(_buildFormattedMessageSpans(content.substring(lastEnd), baseStyle));
       }
 
-      textWidget = Text.rich(TextSpan(children: spans, style: const TextStyle(fontSize: 13, color: Colors.white, height: 1.35)));
+      textWidget = Text.rich(TextSpan(children: spans, style: baseStyle));
     }
 
     if (firstUrl != null) {
@@ -4626,552 +4819,6 @@ class _AssignAgentDialogState extends State<_AssignAgentDialog> {
   }
 }
 
-/// Modal para Encaminhar Mensagem para Outra Conversa
-class _ForwardMessageModal extends StatefulWidget {
-  final int accountId;
-  final int currentConversationId;
-  final String messageContent;
-
-  const _ForwardMessageModal({
-    required this.accountId,
-    required this.currentConversationId,
-    required this.messageContent,
-  });
-
-  @override
-  State<_ForwardMessageModal> createState() => _ForwardMessageModalState();
-}
-
-class _ForwardMessageModalState extends State<_ForwardMessageModal> {
-  List<Conversation> _conversations = [];
-  Map<int, String> _inboxMap = {};
-  int? _selectedInboxId;
-  bool _isLoading = true;
-  String _filter = '';
-
-  Color _getInboxColor(String name) {
-    final lower = name.toLowerCase();
-    if (lower.contains('vestibular')) return const Color(0xFF10B981); // Verde esmeralda
-    if (lower.contains('cgti')) return const Color(0xFF818CF8); // Indigo/Roxo
-    if (lower.contains('whats') || lower.contains('wpp')) return const Color(0xFF22C55E); // Verde WhatsApp
-    if (lower.contains('suporte') || lower.contains('atend')) return const Color(0xFF38BDF8); // Azul celeste
-    if (lower.contains('secretaria')) return const Color(0xFFF59E0B); // Âmbar
-    final colors = [
-      const Color(0xFF10B981),
-      const Color(0xFF38BDF8),
-      const Color(0xFF818CF8),
-      const Color(0xFFF59E0B),
-      const Color(0xFFEC4899),
-      const Color(0xFF14B8A6),
-    ];
-    return colors[name.hashCode.abs() % colors.length];
-  }
-
-  bool get _hasMultipleInboxes {
-    final inboxIdsWithConvs = <int>{};
-    for (final c in _conversations) {
-      if (c.inboxId != null) inboxIdsWithConvs.add(c.inboxId!);
-    }
-    return inboxIdsWithConvs.length > 1;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _loadConversations();
-  }
-
-  Future<void> _loadConversations() async {
-    try {
-      final inboxesFuture = ChatwootService.getInboxes(widget.accountId);
-      final conversationsFuture = ChatwootService.getConversations(
-        accountId: widget.accountId,
-        status: 'all',
-      );
-      final results = await Future.wait([inboxesFuture, conversationsFuture]);
-      final inboxesData = results[0] as List<dynamic>;
-      final list = results[1] as List<Conversation>;
-
-      final inboxes = <int, String>{};
-      for (final ibx in inboxesData) {
-        if (ibx is Map<String, dynamic> && ibx['id'] != null && ibx['name'] != null) {
-          final id = ibx['id'] is int ? ibx['id'] as int : int.tryParse(ibx['id'].toString());
-          if (id != null) {
-            inboxes[id] = ibx['name'].toString().trim();
-          }
-        }
-      }
-
-      if (inboxes.isEmpty) {
-        for (final c in list) {
-          if (c.inboxId != null && c.inboxName != null && c.inboxName!.trim().isNotEmpty) {
-            inboxes[c.inboxId!] = c.inboxName!.trim();
-          }
-        }
-      }
-
-      final mappedList = list.where((c) => c.id != widget.currentConversationId).map((c) {
-        if ((c.inboxName == null || c.inboxName!.isEmpty) && inboxes.containsKey(c.inboxId)) {
-          return c.copyWith(inboxName: inboxes[c.inboxId]);
-        }
-        return c;
-      }).toList();
-
-      if (mounted) {
-        setState(() {
-          _conversations = mappedList;
-          _inboxMap = inboxes;
-          _isLoading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  void _showInboxSelectionSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withOpacity(0.30),
-      builder: (ctx) => ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Colors.white.withOpacity(0.18),
-                  const Color(0xFF0F172A).withOpacity(0.48),
-                ],
-              ),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, -4)),
-              ],
-            ),
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.filter_list_rounded, color: Colors.white, size: 20),
-                      const SizedBox(width: 8),
-                      const Text(
-                        'Filtrar Caixa de Entrada',
-                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 20),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: Colors.white.withOpacity(0.12)),
-                ListTile(
-                  leading: const Icon(Icons.all_inbox_rounded, color: Colors.white),
-                  title: const Text('Todas as Caixas', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  trailing: _selectedInboxId == null
-                      ? const Icon(Icons.check_circle_rounded, color: Colors.white)
-                      : Text('${_conversations.length}', style: TextStyle(color: Colors.white.withOpacity(0.60), fontSize: 12)),
-                  onTap: () {
-                    setState(() => _selectedInboxId = null);
-                    Navigator.pop(ctx);
-                  },
-                ),
-                for (final entry in _inboxMap.entries) ...[
-                  ListTile(
-                    leading: const Icon(Icons.inbox_rounded, color: Colors.white),
-                    title: Text(entry.value, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                    trailing: _selectedInboxId == entry.key
-                        ? const Icon(Icons.check_circle_rounded, color: Colors.white)
-                        : Text(
-                            '${_conversations.where((c) => c.inboxId == entry.key).length}',
-                            style: TextStyle(color: Colors.white.withOpacity(0.60), fontSize: 12),
-                          ),
-                    onTap: () {
-                      setState(() => _selectedInboxId = entry.key);
-                      Navigator.pop(ctx);
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildContactAvatar(Contact contact) {
-    final initials = contact.name.trim().isNotEmpty
-        ? contact.name.trim().split(' ').where((e) => e.isNotEmpty).take(2).map((e) => e.characters.first.toUpperCase()).join()
-        : '?';
-
-    Widget fallback = Container(
-      width: 42,
-      height: 42,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFF2563EB),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        initials,
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-      ),
-    );
-
-    if (contact.thumbnail != null && contact.thumbnail!.isNotEmpty) {
-      return ClipOval(
-        child: SizedBox(
-          width: 42,
-          height: 42,
-          child: CachedNetworkImage(
-            imageUrl: contact.thumbnail!,
-            fit: BoxFit.cover,
-            placeholder: (_, __) => fallback,
-            errorWidget: (_, __, ___) => fallback,
-          ),
-        ),
-      );
-    }
-    return fallback;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filtered = _conversations.where((c) {
-      if (_selectedInboxId != null && c.inboxId != _selectedInboxId) {
-        return false;
-      }
-      final name = c.contact.name.toLowerCase();
-      final phone = (c.contact.phoneNumber ?? '').toLowerCase();
-      final inbox = (c.inboxName ?? '').toLowerCase();
-      final q = _filter.toLowerCase().trim();
-      if (q.isEmpty) return true;
-      return name.contains(q) || phone.contains(q) || inbox.contains(q);
-    }).toList();
-
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          height: MediaQuery.of(context).size.height * 0.78,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.18),
-                const Color(0xFF0F172A).withOpacity(0.48),
-              ],
-            ),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, -4)),
-            ],
-          ),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 12, 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.forward_to_inbox_rounded, color: Colors.white, size: 20),
-                        SizedBox(width: 8),
-                        Text(
-                          'Encaminhar mensagem',
-                          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      children: [
-                        if (_hasMultipleInboxes) ...[
-                          InkWell(
-                            onTap: _showInboxSelectionSheet,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: _selectedInboxId != null ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.08),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: _selectedInboxId != null ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.18),
-                                  width: 1.0,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.inbox_rounded, size: 13, color: Colors.white),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    _selectedInboxId != null ? (_inboxMap[_selectedInboxId] ?? 'Caixa') : 'Caixas',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  const Icon(Icons.arrow_drop_down_rounded, size: 15, color: Colors.white70),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, color: Colors.white),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: TextField(
-                  onChanged: (val) => setState(() => _filter = val),
-                  style: const TextStyle(fontSize: 13, color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: _selectedInboxId != null
-                        ? 'Buscar em ${_inboxMap[_selectedInboxId] ?? 'esta caixa'}...'
-                        : 'Pesquisar conversa...',
-                    hintStyle: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.55)),
-                    filled: true,
-                    fillColor: Colors.white.withOpacity(0.08),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Colors.white70),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      borderSide: BorderSide(color: Colors.white.withOpacity(0.16)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      borderSide: BorderSide(color: Colors.white.withOpacity(0.16)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      borderSide: const BorderSide(color: Colors.white, width: 1.2),
-                    ),
-                  ),
-                ),
-              ),
-              if (_hasMultipleInboxes) ...[
-                const SizedBox(height: 6),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  child: Row(
-                    children: [
-                      InkWell(
-                        onTap: () => setState(() => _selectedInboxId = null),
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: _selectedInboxId == null ? Colors.white.withOpacity(0.20) : Colors.white.withOpacity(0.08),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: _selectedInboxId == null ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.15),
-                              width: 0.9,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.all_inbox_rounded, size: 12, color: Colors.white),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Todas (${_conversations.length})',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      for (final entry in _inboxMap.entries) ...[
-                        const SizedBox(width: 6),
-                        Builder(builder: (ctx) {
-                          final ibColor = _getInboxColor(entry.value);
-                          final isSelected = _selectedInboxId == entry.key;
-                          return InkWell(
-                            onTap: () => setState(() => _selectedInboxId = entry.key),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: isSelected ? ibColor.withOpacity(0.28) : ibColor.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: isSelected ? ibColor : ibColor.withOpacity(0.40),
-                                  width: 1.0,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.inbox_rounded, size: 12, color: ibColor),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${entry.value} (${_conversations.where((c) => c.inboxId == entry.key).length})',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: isSelected ? Colors.white : ibColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-              Divider(height: 1, color: Colors.white.withOpacity(0.08)),
-              Expanded(
-                child: _isLoading
-                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
-                    : filtered.isEmpty
-                        ? Center(child: Text('Nenhuma conversa encontrada', style: TextStyle(color: Colors.white.withOpacity(0.60))))
-                        : ListView.separated(
-                            itemCount: filtered.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.06)),
-                            itemBuilder: (ctx, idx) {
-                              final conv = filtered[idx];
-                              final inboxName = conv.inboxName ?? _inboxMap[conv.inboxId];
-                              return ListTile(
-                                leading: _buildContactAvatar(conv.contact),
-                                title: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        conv.contact.name,
-                                        style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    if (inboxName != null && inboxName.isNotEmpty) ...[
-                                      const SizedBox(width: 6),
-                                      Builder(builder: (ctx) {
-                                        final ibColor = _getInboxColor(inboxName);
-                                        return Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                                          decoration: BoxDecoration(
-                                            color: ibColor.withOpacity(0.18),
-                                            borderRadius: BorderRadius.circular(6),
-                                            border: Border.all(color: ibColor.withOpacity(0.60), width: 0.8),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.inbox_rounded, size: 9.5, color: ibColor),
-                                              const SizedBox(width: 3.5),
-                                              Text(
-                                                inboxName,
-                                                style: TextStyle(
-                                                  fontSize: 9.5,
-                                                  color: ibColor,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.2,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      }),
-                                    ],
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  conv.contact.phoneNumber ?? conv.lastMessageContent,
-                                  style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 12),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
-                                  onPressed: () async {
-                                    Navigator.pop(context);
-                                    final sent = await ChatwootService.sendMessage(
-                                      accountId: widget.accountId,
-                                      conversationId: conv.id,
-                                      content: widget.messageContent,
-                                    );
-                                    if (sent != null) {
-                                      // 1. Reabre a conversa para 'open' no Chatwoot para aparecer imediatamente em 'Em Progresso'
-                                      try {
-                                        await ChatwootService.toggleConversationStatus(
-                                          accountId: widget.accountId,
-                                          conversationId: conv.id,
-                                          newStatus: 'open',
-                                        );
-                                      } catch (_) {}
-
-                                      // 2. Atualiza imediatamente o cache de conversas local
-                                      try {
-                                        final updatedConv = conv.copyWith(
-                                          status: 'open',
-                                          lastMessageContent: widget.messageContent,
-                                          lastActivityAt: DateTime.now(),
-                                        );
-                                        final cached = await ConversationsCacheService.getCachedConversations();
-                                        final updatedList = [
-                                          updatedConv,
-                                          ...cached.where((c) => c.id != conv.id),
-                                        ];
-                                        await ConversationsCacheService.saveConversations(updatedList);
-                                      } catch (_) {}
-
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Mensagem encaminhada para ${conv.contact.name}!'),
-                                          backgroundColor: const Color(0xFF10B981),
-                                        ),
-                                      );
-                                    }
-                                  },
-                                ),
-                              );
-                            },
-                          ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Assistente IA Gemini
 class _GeminiAssistantModal extends StatefulWidget {
   final int conversationId;
@@ -5209,86 +4856,110 @@ class _GeminiAssistantModalState extends State<_GeminiAssistantModal> {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          height: MediaQuery.of(context).size.height * 0.70,
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F172A).withOpacity(0.85),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: const Border(top: BorderSide(color: Color(0x668B5CF6), width: 1.2)),
-          ),
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 20),
-                  SizedBox(width: 8),
-                  Text('Assistente IA', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              IconButton(icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8)), onPressed: () => Navigator.pop(context)),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              _buildActionButton('Resumir', () => _generate('um resumo curto e objetivo do atendimento')),
-              const SizedBox(width: 8),
-              _buildActionButton('Sugerir Resposta', () => _generate('uma sugestão de resposta profissional e acolhedora')),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(12)),
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: Color(0xFF8B5CF6)))
-                  : SingleChildScrollView(
-                      child: Text(
-                        _response.isEmpty ? 'Escolha uma ação acima para a inteligência artificial analisar a conversa.' : _response,
-                        style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4),
-                      ),
-                    ),
+    return FrostedModalShell(
+      icon: Icons.auto_awesome_rounded,
+      title: 'Assistente IA',
+      subtitle: 'Resuma o atendimento ou gere uma sugestão',
+      height: MediaQuery.of(context).size.height * 0.70,
+      expandBody: true,
+      headerExtra: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+        child: Row(
+          children: [
+            _buildActionButton(
+              Icons.summarize_outlined,
+              'Resumir',
+              () => _generate('um resumo curto e objetivo do atendimento'),
             ),
+            const SizedBox(width: 8),
+            _buildActionButton(
+              Icons.auto_fix_high_rounded,
+              'Sugerir Resposta',
+              () => _generate('uma sugestão de resposta profissional e acolhedora'),
+            ),
+          ],
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.22),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withOpacity(0.16), width: 0.9),
           ),
-          if (_response.isNotEmpty && !_isLoading) ...[
-            const SizedBox(height: 12),
-            SizedBox(
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2))
+              : SingleChildScrollView(
+                  child: Text(
+                    _response.isEmpty
+                        ? 'Escolha uma ação acima para a inteligência artificial analisar a conversa.'
+                        : _response,
+                    style: TextStyle(
+                      color: _response.isEmpty ? const Color(0xFFCBD5E1) : Colors.white,
+                      fontSize: 13.5,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+        ),
+      ),
+      footer: (_response.isNotEmpty && !_isLoading)
+          ? SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
-                icon: const Icon(Icons.check_rounded, color: Colors.white),
-                label: const Text('Inserir no campo de mensagem'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF255784),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: const Text(
+                  'Inserir no campo de mensagem',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
                 onPressed: () {
                   widget.onSuggestionSelected(_response);
                   Navigator.pop(context);
                 },
               ),
-            ),
-          ],
-        ],
-      ),
-    ),
-  ),
-);
+            )
+          : null,
+    );
   }
 
-  Widget _buildActionButton(String label, VoidCallback onTap) {
+  Widget _buildActionButton(IconData icon, String label, VoidCallback onTap) {
     return Expanded(
-      child: ElevatedButton(
-        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E293B), foregroundColor: const Color(0xFF38BDF8)),
-        onPressed: onTap,
-        child: Text(label, style: const TextStyle(fontSize: 12)),
+      child: InkWell(
+        onTap: _isLoading ? null : onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF255784),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFF3A75A4), width: 0.9),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: Colors.white),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

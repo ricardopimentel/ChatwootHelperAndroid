@@ -122,21 +122,13 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     return _CropHandle.none;
   }
 
-  // Legenda
-  late TextEditingController _captionController;
+  // Key para captura com desenhos
   final GlobalKey _repaintBoundaryKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    _captionController = TextEditingController(text: widget.initialCaption);
     _loadImage();
-  }
-
-  @override
-  void dispose() {
-    _captionController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadImage() async {
@@ -257,9 +249,18 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     }
   }
 
-  // Salvar imagem final e enviar
-  Future<void> _handleFinishAndSend() async {
+  // Salvar imagem final e concluir edição
+  Future<void> _handleFinishEditing() async {
     if (_isProcessing) return;
+
+    // Se ainda estiver no modo de recorte, aplica o recorte antes de salvar
+    if (_isCroppingMode && _cropRect != null) {
+      await _applyCrop();
+      if (mounted) {
+        setState(() => _isCroppingMode = false);
+      }
+    }
+
     setState(() => _isProcessing = true);
 
     try {
@@ -305,7 +306,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
         context,
         ImageEditorResult(
           file: savedFile,
-          caption: _captionController.text.trim(),
+          caption: widget.initialCaption,
         ),
       );
     } catch (e) {
@@ -322,14 +323,15 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))),
+        backgroundColor: Color(0xFF070D17),
+        body: Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2)),
       );
     }
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF070D17),
       body: SafeArea(
+        bottom: false,
         child: Stack(
           children: [
             // Área Central da Imagem com Desenho / Rotação
@@ -356,7 +358,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                     ),
                   ),
 
-                  // Barra Inferior com Legenda e Botão de Enviar
+                  // Barra Inferior apenas com botão Concluir edição
                   _buildBottomBar(),
                 ],
               ),
@@ -367,7 +369,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
               Container(
                 color: Colors.black54,
                 child: const Center(
-                  child: CircularProgressIndicator(color: Color(0xFF38BDF8)),
+                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2),
                 ),
               ),
           ],
@@ -376,78 +378,132 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     );
   }
 
+  Widget _buildTopToolBtn({
+    required IconData icon,
+    required VoidCallback onTap,
+    required String tooltip,
+    bool isActive = false,
+    Color? iconColor,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: isActive ? const Color(0xFF255784) : Colors.white.withOpacity(0.10),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: isActive ? const Color(0xFF3A75A4) : Colors.white.withOpacity(0.18),
+              width: 0.9,
+            ),
+          ),
+          child: Icon(icon, color: iconColor ?? Colors.white, size: 20),
+        ),
+      ),
+    );
+  }
+
   Widget _buildTopBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      color: Colors.black.withOpacity(0.6),
-      child: Row(
-        children: [
-          // Fechar / Cancelar
-          IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
-            onPressed: () => Navigator.pop(context),
-            tooltip: 'Cancelar',
-          ),
-          const Spacer(),
-
-          // Botão Girar
-          IconButton(
-            icon: const Icon(Icons.rotate_right_rounded, color: Colors.white, size: 26),
-            onPressed: _rotateClockwise,
-            tooltip: 'Girar 90°',
-          ),
-
-          // Botão Recortar
-          IconButton(
-            icon: Icon(
-              _isCroppingMode ? Icons.check_rounded : Icons.crop_rounded,
-              color: _isCroppingMode ? const Color(0xFF10B981) : Colors.white,
-              size: 26,
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.10),
+            border: Border(
+              bottom: BorderSide(color: Colors.white.withOpacity(0.16), width: 0.8),
             ),
-            onPressed: _toggleCropMode,
-            tooltip: _isCroppingMode ? 'Aplicar Recorte' : 'Recortar',
           ),
+          child: Row(
+            children: [
+              // Fechar / Cancelar
+              _buildTopToolBtn(
+                icon: Icons.close_rounded,
+                onTap: () => Navigator.pop(context),
+                tooltip: 'Cancelar',
+              ),
+              const SizedBox(width: 10),
+              const Text(
+                'Editar imagem',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              const Spacer(),
 
-          // Botão Pincel / Desenhar
-          IconButton(
-            icon: Icon(
-              Icons.draw_rounded,
-              color: _isDrawingMode ? const Color(0xFF38BDF8) : Colors.white,
-              size: 26,
-            ),
-            onPressed: () {
-              setState(() {
-                _isDrawingMode = !_isDrawingMode;
-                _isCroppingMode = false;
-              });
-            },
-            tooltip: 'Desenhar',
+              // Botão Girar
+              _buildTopToolBtn(
+                icon: Icons.rotate_right_rounded,
+                onTap: _rotateClockwise,
+                tooltip: 'Girar 90°',
+              ),
+              const SizedBox(width: 6),
+
+              // Botão Recortar
+              _buildTopToolBtn(
+                icon: _isCroppingMode ? Icons.check_rounded : Icons.crop_rounded,
+                isActive: _isCroppingMode,
+                onTap: _toggleCropMode,
+                tooltip: _isCroppingMode ? 'Aplicar Recorte' : 'Recortar',
+              ),
+              const SizedBox(width: 6),
+
+              // Botão Pincel / Desenhar
+              _buildTopToolBtn(
+                icon: Icons.draw_rounded,
+                isActive: _isDrawingMode,
+                onTap: () {
+                  setState(() {
+                    _isDrawingMode = !_isDrawingMode;
+                    _isCroppingMode = false;
+                  });
+                },
+                tooltip: 'Desenhar',
+              ),
+
+              // Botão Desfazer (se houver traços)
+              if (_strokes.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _buildTopToolBtn(
+                  icon: Icons.undo_rounded,
+                  onTap: _undoStroke,
+                  tooltip: 'Desfazer traço',
+                ),
+              ],
+
+              // Botão Limpar Desenhos
+              if (_strokes.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _buildTopToolBtn(
+                  icon: Icons.delete_sweep_rounded,
+                  iconColor: const Color(0xFFF87171),
+                  onTap: _clearStrokes,
+                  tooltip: 'Limpar tudo',
+                ),
+              ],
+            ],
           ),
-
-          // Botão Desfazer (se houver traços)
-          if (_strokes.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.undo_rounded, color: Colors.white, size: 24),
-              onPressed: _undoStroke,
-              tooltip: 'Desfazer traço',
-            ),
-
-          // Botão Limpar Desenhos
-          if (_strokes.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFEF4444), size: 24),
-              onPressed: _clearStrokes,
-              tooltip: 'Limpar tudo',
-            ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildDrawingToolbar() {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-      color: const Color(0xFF1E293B).withOpacity(0.9),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.08),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withOpacity(0.14), width: 0.8),
+        ),
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -459,24 +515,24 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
               onTap: () => setState(() => _selectedColor = color),
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 4),
-                width: isSelected ? 28 : 22,
-                height: isSelected ? 28 : 22,
+                width: isSelected ? 27 : 22,
+                height: isSelected ? 27 : 22,
                 decoration: BoxDecoration(
                   color: color,
                   shape: BoxShape.circle,
                   border: Border.all(
                     color: isSelected ? Colors.white : Colors.white24,
-                    width: isSelected ? 2.5 : 1.2,
+                    width: isSelected ? 2.4 : 1.1,
                   ),
                   boxShadow: isSelected
-                      ? [BoxShadow(color: color.withOpacity(0.6), blurRadius: 6, spreadRadius: 1)]
+                      ? [BoxShadow(color: color.withOpacity(0.55), blurRadius: 6, spreadRadius: 1)]
                       : null,
                 ),
               ),
             );
           }),
           const SizedBox(width: 8),
-          // Seletor de espessura (3 pontinhos: fino, médio, grosso)
+          // Seletor de espessura (3 níveis: fino, médio, grosso)
           GestureDetector(
             onTap: () {
               setState(() {
@@ -490,10 +546,11 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
               });
             },
             child: Container(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.white12,
-                borderRadius: BorderRadius.circular(8),
+                color: Colors.white.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.8),
               ),
               child: Row(
                 children: [
@@ -502,7 +559,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                     height: _strokeWidth,
                     decoration: BoxDecoration(color: _selectedColor, shape: BoxShape.circle),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 5),
                   const Icon(Icons.line_weight_rounded, color: Colors.white70, size: 16),
                 ],
               ),
@@ -550,11 +607,11 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     return GestureDetector(
       onTap: () => _setCropAspectRatio(ratio),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
+          color: Colors.white.withOpacity(0.10),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF38BDF8), width: 0.8),
+          border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
         ),
         child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
       ),
@@ -563,8 +620,13 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
 
   Widget _buildCropToolbar() {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
-      color: const Color(0xFF1E293B).withOpacity(0.95),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.08),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withOpacity(0.14), width: 0.8),
+        ),
+      ),
       child: Row(
         children: [
           _buildCropRatioChip('Livre', null),
@@ -576,7 +638,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
           _buildCropRatioChip('16:9', 16.0 / 9.0),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Color(0xFFEF4444), size: 22),
+            icon: const Icon(Icons.close_rounded, color: Color(0xFFF87171), size: 22),
             onPressed: () => setState(() {
               _isCroppingMode = false;
               _cropRect = null;
@@ -747,70 +809,41 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   }
 
   Widget _buildBottomBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      color: Colors.black.withOpacity(0.85),
-      child: Row(
-        children: [
-          // Campo de Legenda
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: const Color(0xFF334155)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.add_photo_alternate_rounded, color: Color(0xFF94A3B8), size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _captionController,
-                      style: const TextStyle(color: Colors.white, fontSize: 14.5),
-                      decoration: const InputDecoration(
-                        hintText: 'Adicionar legenda...',
-                        hintStyle: TextStyle(color: Color(0xFF64748B), fontSize: 14),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 10),
-                      ),
-                      maxLines: 4,
-                      minLines: 1,
-                    ),
-                  ),
-                ],
-              ),
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          width: double.infinity,
+          padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad + 14),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.10),
+            border: Border(
+              top: BorderSide(color: Colors.white.withOpacity(0.16), width: 0.8),
             ),
           ),
-          const SizedBox(width: 10),
-
-          // Botão Enviar (Estilo WhatsApp)
-          GestureDetector(
-            onTap: _handleFinishAndSend,
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFF10B981), Color(0xFF059669)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+          child: SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: _isProcessing ? null : _handleFinishEditing,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF255784),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Color(0xFF3A75A4), width: 0.9),
                 ),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: Color(0x6610B981),
-                    blurRadius: 10,
-                    offset: Offset(0, 3),
-                  ),
-                ],
               ),
-              child: const Icon(Icons.send_rounded, color: Colors.white, size: 22),
+              icon: const Icon(Icons.check_rounded, size: 20),
+              label: const Text(
+                'Concluir edição',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -942,12 +975,12 @@ class _CropOverlayPainter extends CustomPainter {
         Paint()..color = Colors.white..style = PaintingStyle.fill,
       );
 
-      // Borda azul celeste / ativa
+      // Borda azul oficial do app
       canvas.drawCircle(
         entry.value,
         radius,
         Paint()
-          ..color = isDragged ? const Color(0xFF38BDF8) : const Color(0xFF0284C7)
+          ..color = isDragged ? const Color(0xFF3A75A4) : const Color(0xFF255784)
           ..strokeWidth = isDragged ? 3.0 : 2.0
           ..style = PaintingStyle.stroke,
       );

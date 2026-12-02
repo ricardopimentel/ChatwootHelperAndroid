@@ -1,17 +1,21 @@
 import 'dart:io';
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/motion/expressive_motion.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/audio_feedback_service.dart';
 import '../../core/storage/storage_service.dart';
 import '../../services/chatwoot_service.dart';
+import '../../widgets/frosted_modal_shell.dart';
 import '../setup_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -27,6 +31,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _userName;
   String? _userEmail;
   String? _userAvatar;
+  bool _isUpdatingAvatar = false;
 
   // Status do Servidor
   String _serverStatus = 'checking'; // 'online', 'offline', 'checking'
@@ -66,6 +71,198 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _geminiKeyController.dispose();
     _countryCodeController.dispose();
     super.dispose();
+  }
+
+  Future<void> _showAvatarOptionsSheet() async {
+    if (_isUpdatingAvatar) return;
+    HapticFeedback.lightImpact();
+
+    await showExpressiveModalBottomSheet<void>(
+      context: context,
+      barrierColor: Colors.black.withOpacity(0.30),
+      builder: (ctx) => FrostedModalShell(
+        icon: Icons.photo_camera_outlined,
+        title: 'Foto de Perfil',
+        subtitle: 'Altere ou remova a imagem do seu perfil',
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
+                  ),
+                  child: const Icon(Icons.photo_library_outlined, color: Colors.white, size: 19),
+                ),
+                title: const Text(
+                  'Escolher nova foto da galeria',
+                  style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'A imagem será ajustada automaticamente para o seu perfil no Chatwoot',
+                  style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAndUploadAvatar();
+                },
+              ),
+              if (_userAvatar != null && _userAvatar!.isNotEmpty) ...[
+                Divider(color: Colors.white.withOpacity(0.08), height: 8),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.38), width: 0.8),
+                    ),
+                    child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171), size: 19),
+                  ),
+                  title: const Text(
+                    'Remover foto atual',
+                    style: TextStyle(color: Color(0xFFF87171), fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Voltar a exibir apenas as iniciais do seu nome',
+                    style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _removeProfileAvatar();
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+      );
+      if (result == null || result.files.single.path == null) return;
+
+      final originalFile = File(result.files.single.path!);
+      if (!await originalFile.exists()) return;
+
+      if (mounted) setState(() => _isUpdatingAvatar = true);
+
+      // Otimiza e recorta em formato quadrado 512x512 JPEG para upload rápido e compatível
+      File fileToUpload = originalFile;
+      try {
+        final rawBytes = await originalFile.readAsBytes();
+        final decoded = img.decodeImage(rawBytes);
+        if (decoded != null) {
+          final oriented = img.bakeOrientation(decoded);
+          final size = oriented.width < oriented.height ? oriented.width : oriented.height;
+          final offsetX = (oriented.width - size) ~/ 2;
+          final offsetY = (oriented.height - size) ~/ 2;
+          final cropped = img.copyCrop(oriented, x: offsetX, y: offsetY, width: size, height: size);
+          final resized = size > 512 ? img.copyResize(cropped, width: 512, height: 512) : cropped;
+          final jpgBytes = img.encodeJpg(resized, quality: 88);
+          final tempDir = await getTemporaryDirectory();
+          final processed = File('${tempDir.path}/profile_avatar_${DateTime.now().millisecondsSinceEpoch}.jpg');
+          await processed.writeAsBytes(jpgBytes);
+          fileToUpload = processed;
+        }
+      } catch (_) {
+        // Se não conseguir processar localmente, envia o arquivo original
+      }
+
+      final oldUrl = _userAvatar;
+      final res = await ChatwootService.updateProfileAvatar(fileToUpload);
+
+      if (!mounted) return;
+      if (res['success'] == true) {
+        final newUrl = (res['avatarUrl'] ?? '').toString().trim();
+        if (oldUrl != null && oldUrl.isNotEmpty) {
+          try {
+            await CachedNetworkImage.evictFromCache(oldUrl);
+          } catch (_) {}
+        }
+        if (newUrl.isNotEmpty) {
+          try {
+            await CachedNetworkImage.evictFromCache(newUrl);
+          } catch (_) {}
+          await StorageService.setUserAvatar(newUrl);
+        }
+        setState(() {
+          if (newUrl.isNotEmpty) _userAvatar = newUrl;
+          _isUpdatingAvatar = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Foto de perfil atualizada com sucesso!'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+      } else {
+        setState(() => _isUpdatingAvatar = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível atualizar a foto: ${res['error'] ?? 'tente novamente'}'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUpdatingAvatar = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erro ao selecionar imagem: $e'),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+    }
+  }
+
+  Future<void> _removeProfileAvatar() async {
+    if (mounted) setState(() => _isUpdatingAvatar = true);
+    final oldUrl = _userAvatar;
+    final ok = await ChatwootService.deleteProfileAvatar();
+    if (!mounted) return;
+    if (ok) {
+      if (oldUrl != null && oldUrl.isNotEmpty) {
+        try {
+          await CachedNetworkImage.evictFromCache(oldUrl);
+        } catch (_) {}
+      }
+      await StorageService.setUserAvatar('');
+      setState(() {
+        _userAvatar = null;
+        _isUpdatingAvatar = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Foto de perfil removida.'),
+          backgroundColor: Color(0xFF10B981),
+        ),
+      );
+    } else {
+      setState(() => _isUpdatingAvatar = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível remover a foto de perfil.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+    }
   }
 
   Future<void> _loadAllSettings() async {
@@ -178,263 +375,199 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     }
 
-    await showModalBottomSheet<void>(
+    await showExpressiveModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withOpacity(0.45),
+      barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) => ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-            child: Container(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.78),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withOpacity(0.16),
-                    const Color(0xFF0F172A).withOpacity(0.86),
-                  ],
-                ),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.0),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.30),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)]),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(Icons.all_inbox_rounded, color: Colors.white, size: 20),
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Notificações por Caixa',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),
-                                ),
-                                Text(
-                                  'Escolha de quais caixas deseja receber alertas',
-                                  style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-                            onPressed: () => Navigator.pop(ctx),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Opção: Todas as caixas
-                      Container(
-                        decoration: BoxDecoration(
-                          color: !tempFilterEnabled
-                              ? const Color(0xFF255784).withOpacity(0.38)
-                              : Colors.white.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: !tempFilterEnabled
-                                ? const Color(0xFF38BDF8).withOpacity(0.65)
-                                : Colors.white.withOpacity(0.14),
-                          ),
-                        ),
-                        child: SwitchListTile(
-                          title: const Text(
-                            'Receber de todas as caixas',
-                            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Desative para escolher caixas específicas abaixo',
-                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                          ),
-                          value: !tempFilterEnabled,
-                          activeColor: const Color(0xFF3A75A4),
-                          activeTrackColor: const Color(0xFF255784),
-                          onChanged: (allVal) {
-                            setModalState(() => tempFilterEnabled = !allVal);
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      if (_loadingInboxes)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 24),
-                          child: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8), strokeWidth: 2.5)),
-                        )
-                      else if (_availableInboxes.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 20),
-                          child: Center(
-                            child: Text(
-                              'Nenhuma caixa de entrada encontrada para sua conta.',
-                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'Suas Caixas de Entrada',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                              ),
-                              if (tempFilterEnabled)
-                                GestureDetector(
-                                  onTap: () {
-                                    setModalState(() {
-                                      if (tempSelected.length == _availableInboxes.length) {
-                                        tempSelected.clear();
-                                      } else {
-                                        for (final ibx in _availableInboxes) {
-                                          final id = ibx['id'] is int ? ibx['id'] as int : int.tryParse(ibx['id']?.toString() ?? '');
-                                          if (id != null && id > 0) tempSelected.add(id);
-                                        }
-                                      }
-                                    });
-                                  },
-                                  child: Text(
-                                    tempSelected.length == _availableInboxes.length ? 'Desmarcar todas' : 'Marcar todas',
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF38BDF8)),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        Flexible(
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            itemCount: _availableInboxes.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 6),
-                            itemBuilder: (_, idx) {
-                              final ibx = _availableInboxes[idx];
-                              final id = ibx['id'] is int ? ibx['id'] as int : int.tryParse(ibx['id']?.toString() ?? '0') ?? 0;
-                              final name = (ibx['name'] ?? 'Caixa #$id').toString();
-                              final channel = (ibx['channel_type'] ?? '').toString().replaceAll('Channel::', '');
-                              final checked = !tempFilterEnabled || tempSelected.contains(id);
-
-                              return Opacity(
-                                opacity: tempFilterEnabled ? 1.0 : 0.55,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: checked && tempFilterEnabled
-                                        ? const Color(0xFF255784).withOpacity(0.28)
-                                        : Colors.white.withOpacity(0.05),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: checked && tempFilterEnabled
-                                          ? const Color(0xFF38BDF8).withOpacity(0.45)
-                                          : Colors.white.withOpacity(0.12),
-                                    ),
-                                  ),
-                                  child: CheckboxListTile(
-                                    dense: true,
-                                    value: checked,
-                                    activeColor: const Color(0xFF3A75A4),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    title: Text(
-                                      name,
-                                      style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                                    ),
-                                    subtitle: channel.isNotEmpty
-                                        ? Text(channel, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5))
-                                        : null,
-                                    onChanged: (val) {
-                                      setModalState(() {
-                                        if (!tempFilterEnabled) {
-                                          // Usuário tocou direto numa caixa: ativa modo seletivo focando na escolha dele
-                                          tempFilterEnabled = true;
-                                          tempSelected
-                                            ..clear()
-                                            ..add(id);
-                                        } else {
-                                          if (val == true) {
-                                            tempSelected.add(id);
-                                          } else {
-                                            tempSelected.remove(id);
-                                          }
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 46,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF255784),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
-                          icon: const Icon(Icons.check_rounded, size: 19),
-                          label: const Text('Salvar Filtro de Notificações', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                          onPressed: () async {
-                            await NotificationService.setInboxNotificationFilter(
-                              enabled: tempFilterEnabled,
-                              inboxIds: tempSelected,
-                            );
-                            if (mounted) {
-                              setState(() {
-                                _inboxFilterEnabled = tempFilterEnabled;
-                                _allowedInboxIds = Set<int>.from(tempSelected);
-                              });
-                            }
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Filtro atualizado: ${_getInboxFilterSummary()}'),
-                                  backgroundColor: const Color(0xFF10B981),
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    ],
+        builder: (context, setModalState) => FrostedModalShell(
+          icon: Icons.all_inbox_rounded,
+          title: 'Notificações por Caixa',
+          subtitle: 'Escolha de quais caixas deseja receber alertas',
+          maxHeight: MediaQuery.of(context).size.height * 0.80,
+          body: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Opção: Todas as caixas
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(!tempFilterEnabled ? 0.12 : 0.06),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(!tempFilterEnabled ? 0.28 : 0.14),
+                    ),
+                  ),
+                  child: SwitchListTile(
+                    title: const Text(
+                      'Receber de todas as caixas',
+                      style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Desative para escolher caixas específicas abaixo',
+                      style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11),
+                    ),
+                    value: !tempFilterEnabled,
+                    activeColor: const Color(0xFF3A75A4),
+                    activeTrackColor: const Color(0xFF255784),
+                    onChanged: (allVal) {
+                      setModalState(() => tempFilterEnabled = !allVal);
+                    },
                   ),
                 ),
+                const SizedBox(height: 12),
+
+                if (_loadingInboxes)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)),
+                  )
+                else if (_availableInboxes.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        'Nenhuma caixa de entrada encontrada para sua conta.',
+                        style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5),
+                      ),
+                    ),
+                  )
+                else ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6, left: 2, right: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'SUAS CAIXAS DE ENTRADA',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white.withOpacity(0.60),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        if (tempFilterEnabled)
+                          GestureDetector(
+                            onTap: () {
+                              setModalState(() {
+                                if (tempSelected.length == _availableInboxes.length) {
+                                  tempSelected.clear();
+                                } else {
+                                  for (final ibx in _availableInboxes) {
+                                    final id = ibx['id'] is int ? ibx['id'] as int : int.tryParse(ibx['id']?.toString() ?? '');
+                                    if (id != null && id > 0) tempSelected.add(id);
+                                  }
+                                }
+                              });
+                            },
+                            child: Text(
+                              tempSelected.length == _availableInboxes.length ? 'Desmarcar todas' : 'Marcar todas',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: _availableInboxes.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 6),
+                      itemBuilder: (_, idx) {
+                        final ibx = _availableInboxes[idx];
+                        final id = ibx['id'] is int ? ibx['id'] as int : int.tryParse(ibx['id']?.toString() ?? '0') ?? 0;
+                        final name = (ibx['name'] ?? 'Caixa #$id').toString();
+                        final channel = (ibx['channel_type'] ?? '').toString().replaceAll('Channel::', '');
+                        final checked = !tempFilterEnabled || tempSelected.contains(id);
+
+                        return Opacity(
+                          opacity: tempFilterEnabled ? 1.0 : 0.55,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(checked && tempFilterEnabled ? 0.11 : 0.05),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.white.withOpacity(checked && tempFilterEnabled ? 0.24 : 0.12),
+                              ),
+                            ),
+                            child: CheckboxListTile(
+                              dense: true,
+                              value: checked,
+                              activeColor: const Color(0xFF3A75A4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              title: Text(
+                                name,
+                                style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: channel.isNotEmpty
+                                  ? Text(channel, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5))
+                                  : null,
+                              onChanged: (val) {
+                                setModalState(() {
+                                  if (!tempFilterEnabled) {
+                                    tempFilterEnabled = true;
+                                    tempSelected
+                                      ..clear()
+                                      ..add(id);
+                                  } else {
+                                    if (val == true) {
+                                      tempSelected.add(id);
+                                    } else {
+                                      tempSelected.remove(id);
+                                    }
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          footer: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF255784),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
+              icon: const Icon(Icons.check_rounded, size: 19),
+              label: const Text('Salvar Filtro de Notificações', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+              onPressed: () async {
+                await NotificationService.setInboxNotificationFilter(
+                  enabled: tempFilterEnabled,
+                  inboxIds: tempSelected,
+                );
+                if (mounted) {
+                  setState(() {
+                    _inboxFilterEnabled = tempFilterEnabled;
+                    _allowedInboxIds = Set<int>.from(tempSelected);
+                  });
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Filtro atualizado: ${_getInboxFilterSummary()}'),
+                      backgroundColor: const Color(0xFF10B981),
+                    ),
+                  );
+                }
+              },
             ),
           ),
         ),
@@ -484,86 +617,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final urlController = TextEditingController(text: _url ?? '');
     final formKey = GlobalKey<FormState>();
 
-    final changed = await showDialog<bool>(
+    final changed = await showExpressiveModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0F172A),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0x4438BDF8), width: 1.0),
-        ),
-        title: const Row(
-          children: [
-            Icon(Icons.edit_location_alt_rounded, color: Color(0xFF38BDF8), size: 20),
-            SizedBox(width: 8),
-            Text('Alterar URL do Servidor', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Informe a URL do seu servidor Chatwoot:',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: urlController,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                decoration: InputDecoration(
-                  hintText: 'https://chatwoot.suaempresa.com',
-                  hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                  prefixIcon: const Icon(Icons.link_rounded, color: Color(0xFF38BDF8), size: 18),
-                  filled: true,
-                  fillColor: const Color(0xFF1E293B),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      barrierColor: Colors.black.withOpacity(0.30),
+      builder: (ctx) => FrostedModalShell(
+        icon: Icons.link_rounded,
+        title: 'Alterar URL do Servidor',
+        subtitle: 'Informe o endereço da sua instância Chatwoot',
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextFormField(
+                  controller: urlController,
+                  autofocus: true,
+                  keyboardType: TextInputType.url,
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  decoration: InputDecoration(
+                    hintText: 'https://chatwoot.suaempresa.com',
+                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.45), fontSize: 13),
+                    prefixIcon: const Icon(Icons.link_rounded, color: Colors.white, size: 18),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.08),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.20)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.20)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.2),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                  validator: (val) {
+                    if (val == null || val.trim().isEmpty) {
+                      return 'A URL não pode ficar em branco';
+                    }
+                    final clean = val.trim().toLowerCase();
+                    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+                      return 'A URL deve iniciar com http:// ou https://';
+                    }
+                    return null;
+                  },
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'A URL não pode ficar em branco';
-                  }
-                  final clean = val.trim().toLowerCase();
-                  if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-                    return 'A URL deve iniciar com http:// ou https://';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Exemplo: https://chatwoot.suaempresa.com',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  'Exemplo: https://chatwoot.suaempresa.com',
+                  style: TextStyle(color: Colors.white.withOpacity(0.60), fontSize: 11.5),
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar', style: TextStyle(color: Color(0xFF94A3B8))),
-          ),
-          ElevatedButton(
+        footer: SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: ElevatedButton.icon(
             onPressed: () {
               if (formKey.currentState?.validate() == true) {
                 Navigator.pop(ctx, true);
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white.withOpacity(0.18),
+              backgroundColor: const Color(0xFF255784),
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: BorderSide(color: Colors.white.withOpacity(0.35), width: 1.0),
-              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text('Salvar URL', style: TextStyle(fontWeight: FontWeight.bold)),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text('Salvar URL', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
           ),
-        ],
+        ),
       ),
     );
 
@@ -722,7 +854,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _clearCache() async {
-    final confirm = await showDialog<bool>(
+    final confirm = await showExpressiveDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
@@ -770,7 +902,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _handleLogout() async {
-    final confirm = await showDialog<bool>(
+    final confirm = await showExpressiveDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
@@ -857,68 +989,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // Se no Samsung Galaxy / One UI o sistema não liberou o diálogo automático,
     // exibimos um guia rápido com botão para abrir direto as Configurações do App
     if (!mounted) return;
-    showModalBottomSheet(
+    showExpressiveModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0F172A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF59E0B).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B), size: 24),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'Ativar Entrega Instantânea (Samsung)',
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'No Samsung Galaxy (One UI), para que as mensagens cheguem sem atraso com a tela bloqueada:',
-              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            _buildSamsungStep('1', 'Toque no botão abaixo para abrir as Configurações do App'),
-            _buildSamsungStep('2', 'Role até a opção "Bateria"'),
-            _buildSamsungStep('3', 'Selecione "Irrestrito" (Unrestricted)'),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                icon: const Icon(Icons.settings_suggest_rounded, color: Colors.black),
-                label: const Text('Abrir Configurações do Aplicativo', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF38BDF8),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await NotificationService.openAppSettings();
-                  await Future.delayed(const Duration(seconds: 2));
-                  final check = await NotificationService.isBatteryOptimizationIgnored();
-                  if (mounted) setState(() => _batteryIgnored = check);
-                },
+      barrierColor: Colors.black.withOpacity(0.30),
+      builder: (ctx) => FrostedModalShell(
+        icon: Icons.bolt_rounded,
+        title: 'Entrega Instantânea (Samsung)',
+        subtitle: 'Libere o app da economia de bateria',
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'No Samsung Galaxy (One UI), para que as mensagens cheguem sem atraso com a tela bloqueada:',
+                style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
               ),
+              const SizedBox(height: 12),
+              _buildSamsungStep('1', 'Toque no botão abaixo para abrir as Configurações do App'),
+              _buildSamsungStep('2', 'Role até a opção "Bateria"'),
+              _buildSamsungStep('3', 'Selecione "Irrestrito" (Unrestricted)'),
+            ],
+          ),
+        ),
+        footer: SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: ElevatedButton.icon(
+            icon: const Icon(Icons.settings_suggest_rounded, size: 19),
+            label: const Text(
+              'Abrir Configurações do Aplicativo',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 10),
-          ],
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF255784),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await NotificationService.openAppSettings();
+              await Future.delayed(const Duration(seconds: 2));
+              final check = await NotificationService.isBatteryOptimizationIgnored();
+              if (mounted) setState(() => _batteryIgnored = check);
+            },
+          ),
         ),
       ),
     );
@@ -929,7 +1046,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_isLoading) {
       return const Scaffold(
         backgroundColor: Color(0xFF070C18),
-        body: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))),
+        body: Center(child: CircularProgressIndicator(color: Colors.white)),
       );
     }
 
@@ -945,7 +1062,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           // 1. O corpo rola por trás do cabeçalho translúcido
           ListView(
-            padding: EdgeInsets.fromLTRB(14, topPadding + 60, 14, 120),
+            padding: EdgeInsets.fromLTRB(14, topPadding + 80, 14, 120),
             children: [
               // 1. Card de Perfil & Instância Conectada estilo iOS Liquid Glass
               _buildFrostedCard(
@@ -955,52 +1072,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Colors.white.withOpacity(0.24),
-                            const Color(0xFF0F172A).withOpacity(0.48),
-                          ],
-                        ),
-                        border: Border.all(color: Colors.white.withOpacity(0.35), width: 1.2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.20),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                    GestureDetector(
+                      onTap: _isUpdatingAvatar ? null : _showAvatarOptionsSheet,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Colors.white.withOpacity(0.24),
+                                  const Color(0xFF0F172A).withOpacity(0.48),
+                                ],
+                              ),
+                              border: Border.all(color: Colors.white.withOpacity(0.35), width: 1.2),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.20),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: _isUpdatingAvatar
+                                ? const Center(
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                    ),
+                                  )
+                                : (_userAvatar != null && _userAvatar!.isNotEmpty)
+                                    ? CachedNetworkImage(
+                                        imageUrl: _userAvatar!,
+                                        fit: BoxFit.cover,
+                                        placeholder: (_, __) => Center(
+                                          child: Text(
+                                            initials,
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                          ),
+                                        ),
+                                        errorWidget: (_, __, ___) => Center(
+                                          child: Text(
+                                            initials,
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                          ),
+                                        ),
+                                      )
+                                    : Center(
+                                        child: Text(
+                                          initials,
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                        ),
+                                      ),
+                          ),
+                          Positioned(
+                            right: -2,
+                            bottom: -2,
+                            child: Container(
+                              width: 21,
+                              height: 21,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF255784),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white.withOpacity(0.85), width: 1.2),
+                              ),
+                              child: const Icon(Icons.camera_alt_rounded, size: 11, color: Colors.white),
+                            ),
                           ),
                         ],
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: (_userAvatar != null && _userAvatar!.isNotEmpty)
-                          ? CachedNetworkImage(
-                              imageUrl: _userAvatar!,
-                              fit: BoxFit.cover,
-                              placeholder: (_, __) => Center(
-                                child: Text(
-                                  initials,
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                                ),
-                              ),
-                              errorWidget: (_, __, ___) => Center(
-                                child: Text(
-                                  initials,
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                                ),
-                              ),
-                            )
-                          : Center(
-                              child: Text(
-                                initials,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                              ),
-                            ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1189,11 +1336,11 @@ activeTrackColor: const Color(0xFF255784),
                   leading: Container(
                     padding: const EdgeInsets.all(7),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF255784).withOpacity(0.40),
+                      color: Colors.white.withOpacity(0.10),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.35)),
+                      border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
                     ),
-                    child: const Icon(Icons.all_inbox_rounded, color: Color(0xFF38BDF8), size: 18),
+                    child: const Icon(Icons.all_inbox_rounded, color: Colors.white, size: 18),
                   ),
                   title: const Text(
                     'Filtrar por Caixa de Entrada',
@@ -1204,7 +1351,7 @@ activeTrackColor: const Color(0xFF255784),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: _inboxFilterEnabled ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+                      color: _inboxFilterEnabled ? Colors.white.withOpacity(0.85) : const Color(0xFF94A3B8),
                       fontSize: 11.5,
                       fontWeight: _inboxFilterEnabled ? FontWeight.w600 : FontWeight.w400,
                     ),

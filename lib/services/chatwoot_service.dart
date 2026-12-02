@@ -98,6 +98,94 @@ class ChatwootService {
     }
   }
 
+  /// Atualiza a foto de perfil (avatar) do usuário autenticado no Chatwoot
+  static Future<Map<String, dynamic>> updateProfileAvatar(File imageFile) async {
+    final dio = await ApiClient.getInstance();
+    final fileName = imageFile.path.split('/').last.split('\\').last;
+    final lower = fileName.toLowerCase();
+    final MediaType contentType = lower.endsWith('.png')
+        ? MediaType('image', 'png')
+        : lower.endsWith('.webp')
+            ? MediaType('image', 'webp')
+            : MediaType('image', 'jpeg');
+
+    String? extractAvatar(dynamic data) {
+      if (data is Map) {
+        final raw = data['avatar_url'] ?? data['thumbnail'];
+        if (raw != null && raw.toString().trim().isNotEmpty) {
+          return raw.toString().trim();
+        }
+      }
+      return null;
+    }
+
+    Future<FormData> buildForm(String fieldKey) async {
+      return FormData.fromMap({
+        fieldKey: await MultipartFile.fromFile(
+          imageFile.path,
+          filename: fileName.isNotEmpty ? fileName : 'avatar.jpg',
+          contentType: contentType,
+        ),
+      });
+    }
+
+    Response? response;
+    String? lastError;
+
+    // 1. Padrão Chatwoot Rails: PUT /api/v1/profile com profile[avatar]
+    try {
+      response = await dio.put('/api/v1/profile', data: await buildForm('profile[avatar]'));
+    } catch (e) {
+      lastError = e.toString();
+    }
+
+    // 2. Fallback: PATCH /api/v1/profile com profile[avatar]
+    if (response == null || (response.statusCode != 200 && response.statusCode != 201)) {
+      try {
+        response = await dio.patch('/api/v1/profile', data: await buildForm('profile[avatar]'));
+      } catch (e) {
+        lastError = e.toString();
+      }
+    }
+
+    // 3. Fallback: PUT /api/v1/profile com avatar na raiz
+    if (response == null || (response.statusCode != 200 && response.statusCode != 201)) {
+      try {
+        response = await dio.put('/api/v1/profile', data: await buildForm('avatar'));
+      } catch (e) {
+        lastError = e.toString();
+      }
+    }
+
+    if (response != null && (response.statusCode == 200 || response.statusCode == 201)) {
+      String? newUrl = extractAvatar(response.data);
+      if (newUrl == null || newUrl.isEmpty) {
+        final profile = await getProfile();
+        newUrl = extractAvatar(profile);
+      }
+      return {
+        'success': true,
+        'avatarUrl': newUrl ?? '',
+      };
+    }
+
+    return {
+      'success': false,
+      'error': lastError ?? 'Servidor retornou status ${response?.statusCode ?? 'desconhecido'}',
+    };
+  }
+
+  /// Remove a foto de perfil (avatar) do usuário autenticado no Chatwoot
+  static Future<bool> deleteProfileAvatar() async {
+    try {
+      final dio = await ApiClient.getInstance();
+      final response = await dio.delete('/api/v1/profile/avatar');
+      return response.statusCode == 200 || response.statusCode == 204;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Busca as Caixas de Entrada (Inboxes) vinculadas à conta
   static Future<List<Map<String, dynamic>>> getInboxes(int accountId) async {
     final dio = await ApiClient.getInstance();
@@ -1129,6 +1217,145 @@ class ChatwootService {
         return {'success': true, 'conversationId': targetConvId, 'contactId': resolvedContactId};
       }
       return {'success': false, 'error': 'Falha ao enviar mensagem'};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  /// Abre uma conversa existente ou cria uma nova conversa para um contato/telefone em uma caixa de entrada específica
+  static Future<Map<String, dynamic>> openOrCreateConversation({
+    required int accountId,
+    required int inboxId,
+    int? contactId,
+    String? name,
+    String? phone,
+    String? inboxName,
+    String defaultCountryCode = '55',
+  }) async {
+    final dio = await ApiClient.getInstance();
+    try {
+      int? resolvedContactId = (contactId != null && contactId > 0) ? contactId : null;
+      final cleanCountry = defaultCountryCode.replaceAll(RegExp(r'\D'), '');
+      final formattedPhone = (phone != null && phone.trim().isNotEmpty)
+          ? formatPhoneE164(phone, defaultCountryCode: cleanCountry.isNotEmpty ? cleanCountry : '55')
+          : '';
+      final displayName = (name != null && name.trim().isNotEmpty)
+          ? name.trim()
+          : (formattedPhone.isNotEmpty ? formattedPhone : 'Novo Contato');
+
+      // 1. Se não tiver contactId, procura contato existente pelo telefone
+      if (resolvedContactId == null && formattedPhone.isNotEmpty) {
+        final found = await searchContactsApi(accountId: accountId, query: formattedPhone);
+        if (found.isNotEmpty) {
+          final targetDigits = formattedPhone.replaceAll(RegExp(r'\D'), '');
+          Map<String, dynamic>? exact;
+          for (final c in found) {
+            final pDigits = (c['phone_number']?.toString() ?? '').replaceAll(RegExp(r'\D'), '');
+            if (pDigits.isNotEmpty && pDigits == targetDigits) {
+              exact = c;
+              break;
+            }
+          }
+          final chosen = exact ?? found.first;
+          resolvedContactId = chosen['id'] is int
+              ? chosen['id'] as int
+              : int.tryParse(chosen['id']?.toString() ?? '');
+        }
+      }
+
+      // 2. Se ainda não existir, cria o contato no Chatwoot
+      if (resolvedContactId == null && formattedPhone.isNotEmpty) {
+        try {
+          final createRes = await dio.post(
+            '/api/v1/accounts/$accountId/contacts',
+            data: {
+              'inbox_id': inboxId,
+              'name': displayName,
+              'phone_number': formattedPhone,
+            },
+          );
+          if (createRes.statusCode == 200 || createRes.statusCode == 201) {
+            final payload = createRes.data is Map ? createRes.data['payload'] : null;
+            final contactObj = (payload is Map && payload['contact'] is Map)
+                ? payload['contact']
+                : (payload is Map ? payload : createRes.data);
+            if (contactObj is Map) {
+              resolvedContactId = contactObj['id'] is int
+                  ? contactObj['id'] as int
+                  : int.tryParse(contactObj['id']?.toString() ?? '');
+            }
+          }
+        } catch (e) {
+          return {'success': false, 'error': 'Não foi possível criar o contato ($e)'};
+        }
+      }
+
+      if (resolvedContactId == null) {
+        return {'success': false, 'error': 'Contato não encontrado ou telefone inválido.'};
+      }
+
+      // 3. Verifica se já existe conversa deste contato nesta caixa de entrada
+      final convs = await getContactConversations(accountId: accountId, contactId: resolvedContactId);
+      final sameInboxConvs = convs.where((c) => c.inboxId == inboxId).toList();
+      if (sameInboxConvs.isNotEmpty) {
+        final openConv = sameInboxConvs.where((c) => c.status == 'open' || c.status == 'pending').toList();
+        var chosen = openConv.isNotEmpty ? openConv.first : sameInboxConvs.first;
+        if (chosen.inboxName == null && inboxName != null) {
+          chosen = chosen.copyWith(inboxName: inboxName);
+        }
+        return {'success': true, 'conversation': chosen};
+      }
+
+      // 4. Caso não exista conversa nessa caixa, vincula contact_inbox e cria conversa
+      String? sourceId;
+      try {
+        final linkRes = await dio.post(
+          '/api/v1/accounts/$accountId/contacts/$resolvedContactId/contact_inboxes',
+          data: {'inbox_id': inboxId},
+        );
+        if (linkRes.statusCode == 200 || linkRes.statusCode == 201) {
+          sourceId = linkRes.data is Map ? linkRes.data['source_id']?.toString() : null;
+        }
+      } catch (_) {}
+
+      final createConvData = <String, dynamic>{
+        'inbox_id': inboxId,
+        'contact_id': resolvedContactId,
+        'status': 'open',
+      };
+      if (sourceId != null && sourceId.isNotEmpty) {
+        createConvData['source_id'] = sourceId;
+      }
+
+      final convRes = await dio.post(
+        '/api/v1/accounts/$accountId/conversations',
+        data: createConvData,
+      );
+
+      if (convRes.statusCode == 200 || convRes.statusCode == 201) {
+        final d = convRes.data;
+        final newConvId = d is Map
+            ? (d['id'] is int ? d['id'] as int : int.tryParse(d['id']?.toString() ?? ''))
+            : null;
+        if (newConvId != null && newConvId > 0) {
+          var fullConv = await getConversationById(accountId: accountId, conversationId: newConvId);
+          if (fullConv != null) {
+            if (fullConv.inboxName == null && inboxName != null) {
+              fullConv = fullConv.copyWith(inboxName: inboxName);
+            }
+            return {'success': true, 'conversation': fullConv};
+          }
+          if (d is Map) {
+            var parsed = Conversation.fromJson(Map<String, dynamic>.from(d));
+            if (parsed.inboxName == null && inboxName != null) {
+              parsed = parsed.copyWith(inboxName: inboxName);
+            }
+            return {'success': true, 'conversation': parsed};
+          }
+        }
+      }
+
+      return {'success': false, 'error': 'Não foi possível criar a conversa nesta caixa de entrada.'};
     } catch (e) {
       return {'success': false, 'error': e.toString()};
     }

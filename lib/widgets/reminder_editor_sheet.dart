@@ -1,13 +1,14 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import '../core/motion/expressive_motion.dart';
 import '../core/storage/storage_service.dart';
 import '../models/contact.dart';
 import '../models/reminder.dart';
 import '../services/chatwoot_service.dart';
 import '../services/reminder_service.dart';
+import 'frosted_modal_shell.dart';
 
 class ReminderEditorSheet extends StatefulWidget {
   final Contact? initialContact;
@@ -24,11 +25,9 @@ class ReminderEditorSheet extends StatefulWidget {
     Contact? initialContact,
     Reminder? editingReminder,
   }) {
-    return showModalBottomSheet<bool>(
+    return showExpressiveModalBottomSheet<bool>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withOpacity(0.45),
+      barrierColor: Colors.black.withOpacity(0.30),
       builder: (_) => ReminderEditorSheet(
         initialContact: initialContact,
         editingReminder: editingReminder,
@@ -253,519 +252,470 @@ class _ReminderEditorSheetState extends State<ReminderEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final isLockedContact = widget.initialContact != null || widget.editingReminder != null;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Colors.white.withOpacity(0.16),
-                  const Color(0xFF0F172A).withOpacity(0.82),
-                ],
-              ),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.0),
+    return FrostedModalShell(
+      icon: Icons.alarm_add_rounded,
+      title: widget.editingReminder != null ? 'Editar Lembrete' : 'Novo Lembrete no Contato',
+      subtitle: 'Sincronizado automaticamente entre App e Extensão',
+      maxHeight: MediaQuery.of(context).size.height * 0.90,
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 1. Contato Vinculado
+            const Text(
+              'Contato Vinculado',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
             ),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 6),
+            if (_selectedContactId != null && _selectedContactId! > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white.withOpacity(0.24)),
+                ),
+                child: Row(
                   children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.30),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF255784), Color(0xFF3A75A4)],
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.alarm_add_rounded, color: Colors.white, size: 20),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.editingReminder != null ? 'Editar Lembrete' : 'Novo Lembrete no Contato',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                              const Text(
-                                'Sincronizado automaticamente entre App e Extensão',
-                                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 1. Contato Vinculado
-                    const Text(
-                      'Contato Vinculado',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    const SizedBox(height: 6),
-                    if (_selectedContactId != null && _selectedContactId! > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.08),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.45)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.person_rounded, color: Color(0xFF38BDF8), size: 20),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _selectedContactName,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  if (_selectedContactPhone != null && _selectedContactPhone!.isNotEmpty)
-                                    Text(
-                                      _selectedContactPhone!,
-                                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            if (!isLockedContact)
-                              IconButton(
-                                icon: const Icon(Icons.swap_horiz_rounded, color: Colors.white70, size: 20),
-                                tooltip: 'Trocar contato',
-                                onPressed: () => setState(() {
-                                  _selectedContactId = null;
-                                  _selectedContactName = '';
-                                  _selectedContactPhone = null;
-                                }),
-                              ),
-                          ],
-                        ),
-                      )
-                    else ...[
-                      TextField(
-                        controller: _contactSearchController,
-                        onChanged: _onSearchContactChanged,
-                        style: const TextStyle(fontSize: 13.5, color: Colors.white),
-                        decoration: InputDecoration(
-                          hintText: 'Buscar contato por nome ou telefone...',
-                          hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                          prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF38BDF8), size: 19),
-                          suffixIcon: _isSearchingContacts
-                              ? const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF38BDF8)),
-                                  ),
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: Colors.white.withOpacity(0.08),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                          ),
-                        ),
-                      ),
-                      if (_contactSearchResults.isNotEmpty)
-                        Container(
-                          margin: const EdgeInsets.only(top: 6),
-                          constraints: const BoxConstraints(maxHeight: 160),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0F172A).withOpacity(0.92),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white.withOpacity(0.16)),
-                          ),
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            itemCount: _contactSearchResults.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.08)),
-                            itemBuilder: (_, idx) {
-                              final c = _contactSearchResults[idx];
-                              final cid = c['id'] is int ? c['id'] as int : int.tryParse(c['id']?.toString() ?? '0') ?? 0;
-                              final cname = (c['name'] ?? 'Cliente').toString();
-                              final cphone = c['phone_number']?.toString();
-                              final cemail = c['email']?.toString();
-                              final cthumb = c['thumbnail']?.toString();
-                              return ListTile(
-                                dense: true,
-                                leading: const Icon(Icons.person_outline_rounded, color: Color(0xFF38BDF8), size: 18),
-                                title: Text(cname, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                                subtitle: cphone != null && cphone.isNotEmpty
-                                    ? Text(cphone, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5))
-                                    : null,
-                                onTap: () {
-                                  setState(() {
-                                    _selectedContactId = cid;
-                                    _selectedContactName = cname;
-                                    _selectedContactPhone = cphone;
-                                    _selectedContactEmail = cemail;
-                                    _selectedContactAvatar = cthumb;
-                                    _contactSearchResults = [];
-                                    _contactSearchController.clear();
-                                  });
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                    ],
-                    const SizedBox(height: 14),
-
-                    // 2. Visibilidade (Individual vs Compartilhado)
-                    const Text(
-                      'Visibilidade do Lembrete',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildVisibilityOption(
-                            value: Reminder.visibilityPrivate,
-                            icon: Icons.lock_outline_rounded,
-                            label: 'Individual',
-                            subtitle: 'Só você vê',
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _buildVisibilityOption(
-                            value: Reminder.visibilityShared,
-                            icon: Icons.groups_rounded,
-                            label: 'Compartilhado',
-                            subtitle: 'Outros agentes veem',
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    // 3. Título e Descrição
-                    const Text(
-                      'Título do Lembrete',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _titleController,
-                      style: const TextStyle(fontSize: 13.5, color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: 'Ex: Retornar sobre matrícula, Enviar boleto...',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                        filled: true,
-                        fillColor: Colors.white.withOpacity(0.08),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    const Text(
-                      'Descrição / Observações',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _descController,
-                      maxLines: 3,
-                      style: const TextStyle(fontSize: 13, color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: 'Detalhes adicionais para lembrar no retorno...',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
-                        filled: true,
-                        fillColor: Colors.white.withOpacity(0.08),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // 4. Alarme Opcional (desabilitado por padrão)
-                    InkWell(
-                      onTap: () => setState(() => _enableAlarm = !_enableAlarm),
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _enableAlarm
-                              ? const Color(0xFF255784).withOpacity(0.32)
-                              : Colors.white.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: _enableAlarm
-                                ? const Color(0xFF38BDF8).withOpacity(0.60)
-                                : Colors.white.withOpacity(0.16),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Checkbox(
-                              value: _enableAlarm,
-                              activeColor: const Color(0xFF3A75A4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                              onChanged: (v) => setState(() => _enableAlarm = v == true),
-                            ),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Adicionar alarme',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Opcional: receber notificação em data e hora marcada',
-                                    style: TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              _enableAlarm ? Icons.notifications_active_rounded : Icons.notifications_off_outlined,
-                              size: 18,
-                              color: _enableAlarm ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_enableAlarm) ...[
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Data e Horário do Alarme',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                      ),
-                      const SizedBox(height: 6),
-                      InkWell(
-                        onTap: _pickDateTime,
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.08),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white.withOpacity(0.20)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.event_rounded, size: 18, color: Color(0xFF38BDF8)),
-                              const SizedBox(width: 10),
-                              Text(
-                                DateFormat('dd/MM/yyyy • HH:mm').format(_selectedDate),
-                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
-                              ),
-                              const Spacer(),
-                              const Text('Alterar', style: TextStyle(fontSize: 12, color: Color(0xFF38BDF8), fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            _buildQuickChip('+30 min', () => _applyQuickTime(const Duration(minutes: 30))),
-                            const SizedBox(width: 6),
-                            _buildQuickChip('+1 hora', () => _applyQuickTime(const Duration(hours: 1))),
-                            const SizedBox(width: 6),
-                            _buildQuickChip('+3 horas', () => _applyQuickTime(const Duration(hours: 3))),
-                            const SizedBox(width: 6),
-                            _buildQuickChip('Amanhã 09h', () => _applyQuickTime(const Duration(days: 1), fixedHour: 9)),
-                            const SizedBox(width: 6),
-                            _buildQuickChip('+2 dias 09h', () => _applyQuickTime(const Duration(days: 2), fixedHour: 9)),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-
-                    // 5. Labels / Etiquetas
-                    const Text(
-                      'Labels / Etiquetas',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _labelInputController,
-                            onSubmitted: (_) => _addCustomLabel(),
-                            style: const TextStyle(fontSize: 13, color: Colors.white),
-                            decoration: InputDecoration(
-                              hintText: 'Adicionar label (ex: financeiro, retorno)...',
-                              hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              filled: true,
-                              fillColor: Colors.white.withOpacity(0.08),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                              ),
+                    const Icon(Icons.person_rounded, color: Colors.white, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _selectedContactName,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          onPressed: _addCustomLabel,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF255784),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          if (_selectedContactPhone != null && _selectedContactPhone!.isNotEmpty)
+                            Text(
+                              _selectedContactPhone!,
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFFCBD5E1)),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (!isLockedContact)
+                      IconButton(
+                        icon: const Icon(Icons.swap_horiz_rounded, color: Colors.white70, size: 20),
+                        tooltip: 'Trocar contato',
+                        onPressed: () => setState(() {
+                          _selectedContactId = null;
+                          _selectedContactName = '';
+                          _selectedContactPhone = null;
+                        }),
+                      ),
+                  ],
+                ),
+              )
+            else ...[
+              TextField(
+                controller: _contactSearchController,
+                onChanged: _onSearchContactChanged,
+                style: const TextStyle(fontSize: 13.5, color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Buscar contato por nome ou telefone...',
+                  hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                  prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70, size: 19),
+                  suffixIcon: _isSearchingContacts
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           ),
-                          child: const Text('Adicionar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                    if (_selectedLabels.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: _selectedLabels.map((label) {
-                          return Chip(
-                            label: Text(label, style: const TextStyle(fontSize: 11.5, color: Colors.white)),
-                            deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.white70),
-                            onDeleted: () => setState(() => _selectedLabels.remove(label)),
-                            backgroundColor: const Color(0xFF255784).withOpacity(0.75),
-                            side: BorderSide(color: const Color(0xFF38BDF8).withOpacity(0.5)),
-                            visualDensity: VisualDensity.compact,
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                    if (_suggestedLabels.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: _suggestedLabels
-                              .where((s) => !_selectedLabels.any((l) => l.toLowerCase() == s.toLowerCase()))
-                              .take(12)
-                              .map((s) => Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: GestureDetector(
-                                      onTap: () => setState(() => _selectedLabels.add(s)),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withOpacity(0.08),
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(color: Colors.white.withOpacity(0.18)),
-                                        ),
-                                        child: Text('+ $s', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
-                                      ),
-                                    ),
-                                  ))
-                              .toList(),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: Colors.black.withOpacity(0.22),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: Colors.white.withOpacity(0.42)),
+                  ),
+                ),
+              ),
+              if (_contactSearchResults.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.42),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white.withOpacity(0.18)),
+                  ),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _contactSearchResults.length,
+                    separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.08)),
+                    itemBuilder: (_, idx) {
+                      final c = _contactSearchResults[idx];
+                      final cid = c['id'] is int ? c['id'] as int : int.tryParse(c['id']?.toString() ?? '0') ?? 0;
+                      final cname = (c['name'] ?? 'Cliente').toString();
+                      final cphone = c['phone_number']?.toString();
+                      final cemail = c['email']?.toString();
+                      final cthumb = c['thumbnail']?.toString();
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.person_outline_rounded, color: Colors.white70, size: 18),
+                        title: Text(cname, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                        subtitle: cphone != null && cphone.isNotEmpty
+                            ? Text(cphone, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5))
+                            : null,
+                        onTap: () {
+                          setState(() {
+                            _selectedContactId = cid;
+                            _selectedContactName = cname;
+                            _selectedContactPhone = cphone;
+                            _selectedContactEmail = cemail;
+                            _selectedContactAvatar = cthumb;
+                            _contactSearchResults = [];
+                            _contactSearchController.clear();
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+            const SizedBox(height: 14),
 
-                    // Botão Salvar
-                    SizedBox(
-                      width: double.infinity,
-                      height: 46,
-                      child: ElevatedButton.icon(
-                        onPressed: _isSaving ? null : _save,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF255784),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        ),
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.check_rounded, size: 19),
-                        label: Text(
-                          _isSaving ? 'Salvando no Chatwoot...' : 'Salvar Lembrete',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                        ),
+            // 2. Visibilidade (Individual vs Compartilhado)
+            const Text(
+              'Visibilidade do Lembrete',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildVisibilityOption(
+                    value: Reminder.visibilityPrivate,
+                    icon: Icons.lock_outline_rounded,
+                    label: 'Individual',
+                    subtitle: 'Só você vê',
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _buildVisibilityOption(
+                    value: Reminder.visibilityShared,
+                    icon: Icons.groups_rounded,
+                    label: 'Compartilhado',
+                    subtitle: 'Outros agentes veem',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // 3. Título e Descrição
+            const Text(
+              'Título do Lembrete',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _titleController,
+              style: const TextStyle(fontSize: 13.5, color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Ex: Retornar sobre matrícula, Enviar boleto...',
+                hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                filled: true,
+                fillColor: Colors.black.withOpacity(0.22),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.42)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            const Text(
+              'Descrição / Observações',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _descController,
+              maxLines: 3,
+              style: const TextStyle(fontSize: 13, color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Detalhes adicionais para lembrar no retorno...',
+                hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
+                filled: true,
+                fillColor: Colors.black.withOpacity(0.22),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.42)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 4. Alarme Opcional (desabilitado por padrão)
+            InkWell(
+              onTap: () => setState(() => _enableAlarm = !_enableAlarm),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _enableAlarm
+                      ? Colors.white.withOpacity(0.12)
+                      : Colors.white.withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _enableAlarm
+                        ? Colors.white.withOpacity(0.28)
+                        : Colors.white.withOpacity(0.16),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: _enableAlarm,
+                      activeColor: const Color(0xFF255784),
+                      side: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                      onChanged: (v) => setState(() => _enableAlarm = v == true),
+                    ),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Adicionar alarme',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            'Opcional: receber notificação em data e hora marcada',
+                            style: TextStyle(fontSize: 10.5, color: Color(0xFFCBD5E1)),
+                          ),
+                        ],
                       ),
                     ),
+                    Icon(
+                      _enableAlarm ? Icons.notifications_active_rounded : Icons.notifications_off_outlined,
+                      size: 18,
+                      color: _enableAlarm ? Colors.white : Colors.white54,
+                    ),
+                    const SizedBox(width: 6),
                   ],
                 ),
               ),
             ),
+            if (_enableAlarm) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Data e Horário do Alarme',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+              ),
+              const SizedBox(height: 6),
+              InkWell(
+                onTap: _pickDateTime,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.22),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withOpacity(0.20)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.event_rounded, size: 18, color: Colors.white),
+                      const SizedBox(width: 10),
+                      Text(
+                        DateFormat('dd/MM/yyyy • HH:mm').format(_selectedDate),
+                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
+                        ),
+                        child: const Text('Alterar', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _buildQuickChip('+30 min', () => _applyQuickTime(const Duration(minutes: 30))),
+                    const SizedBox(width: 6),
+                    _buildQuickChip('+1 hora', () => _applyQuickTime(const Duration(hours: 1))),
+                    const SizedBox(width: 6),
+                    _buildQuickChip('+3 horas', () => _applyQuickTime(const Duration(hours: 3))),
+                    const SizedBox(width: 6),
+                    _buildQuickChip('Amanhã 09h', () => _applyQuickTime(const Duration(days: 1), fixedHour: 9)),
+                    const SizedBox(width: 6),
+                    _buildQuickChip('+2 dias 09h', () => _applyQuickTime(const Duration(days: 2), fixedHour: 9)),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+
+            // 5. Labels / Etiquetas
+            const Text(
+              'Labels / Etiquetas',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _labelInputController,
+                    onSubmitted: (_) => _addCustomLabel(),
+                    style: const TextStyle(fontSize: 13, color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Adicionar label (ex: financeiro, retorno)...',
+                      hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      filled: true,
+                      fillColor: Colors.black.withOpacity(0.22),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.42)),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _addCustomLabel,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF255784),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Adicionar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+            if (_selectedLabels.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _selectedLabels.map((label) {
+                  return Chip(
+                    label: Text(label, style: const TextStyle(fontSize: 11.5, color: Colors.white)),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.white70),
+                    onDeleted: () => setState(() => _selectedLabels.remove(label)),
+                    backgroundColor: const Color(0xFF255784),
+                    side: const BorderSide(color: Color(0xFF3A75A4)),
+                    visualDensity: VisualDensity.compact,
+                  );
+                }).toList(),
+              ),
+            ],
+            if (_suggestedLabels.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _suggestedLabels
+                      .where((s) => !_selectedLabels.any((l) => l.toLowerCase() == s.toLowerCase()))
+                      .take(12)
+                      .map((s) => Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: GestureDetector(
+                              onTap: () => setState(() => _selectedLabels.add(s)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.08),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.white.withOpacity(0.18)),
+                                ),
+                                child: Text('+ $s', style: const TextStyle(fontSize: 11, color: Color(0xFFE2E8F0))),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        height: 46,
+        child: ElevatedButton.icon(
+          onPressed: _isSaving ? null : _save,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF255784),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          icon: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : const Icon(Icons.check_rounded, size: 19),
+          label: Text(
+            _isSaving ? 'Salvando no Chatwoot...' : 'Salvar Lembrete',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           ),
         ),
       ),
@@ -785,19 +735,16 @@ class _ReminderEditorSheetState extends State<ReminderEditorSheet> {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          gradient: selected
-              ? const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)])
-              : null,
-          color: selected ? null : Colors.white.withOpacity(0.06),
+          color: selected ? const Color(0xFF255784) : Colors.white.withOpacity(0.06),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: selected ? const Color(0xFF38BDF8) : Colors.white.withOpacity(0.16),
+            color: selected ? const Color(0xFF3A75A4) : Colors.white.withOpacity(0.16),
             width: selected ? 1.2 : 1.0,
           ),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: selected ? Colors.white : const Color(0xFF94A3B8)),
+            Icon(icon, size: 18, color: selected ? Colors.white : Colors.white70),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -815,7 +762,7 @@ class _ReminderEditorSheetState extends State<ReminderEditorSheet> {
                     subtitle,
                     style: TextStyle(
                       fontSize: 10,
-                      color: selected ? Colors.white70 : const Color(0xFF94A3B8),
+                      color: selected ? Colors.white70 : const Color(0xFFCBD5E1),
                     ),
                   ),
                 ],
@@ -855,11 +802,9 @@ class ContactRemindersSheet extends StatefulWidget {
   static Future<void> show(BuildContext context, Contact contact) async {
     final existing = ReminderService.getPendingRemindersForContactSync(contact.id);
     // Se não tem nenhum lembrete em memória, abre o sheet que faz fetch rápido ou já oferece criar
-    await showModalBottomSheet<void>(
+    await showExpressiveModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withOpacity(0.45),
+      barrierColor: Colors.black.withOpacity(0.30),
       builder: (_) => ContactRemindersSheet(contact: contact),
     );
     if (existing.isEmpty) {
@@ -897,268 +842,218 @@ class _ContactRemindersSheetState extends State<ContactRemindersSheet> {
   @override
   Widget build(BuildContext context) {
     final dateFmt = DateFormat('dd/MM/yyyy HH:mm');
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-        child: Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.80),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.16),
-                const Color(0xFF0F172A).withOpacity(0.84),
-              ],
-            ),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.0),
+    return FrostedModalShell(
+      icon: Icons.alarm_rounded,
+      title: 'Lembretes • ${widget.contact.name}',
+      subtitle: widget.contact.phoneNumber ?? 'Contato #${widget.contact.id}',
+      maxHeight: MediaQuery.of(context).size.height * 0.80,
+      headerTrailing: Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: ElevatedButton.icon(
+          onPressed: () async {
+            final saved = await ReminderEditorSheet.show(context, initialContact: widget.contact);
+            if (saved == true) _load();
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF255784),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.30),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)]),
-                          borderRadius: BorderRadius.circular(12),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: const Text('Novo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 32),
+                child: Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2)),
+              )
+            : _items.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.notifications_none_rounded, size: 40, color: Colors.white.withOpacity(0.35)),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Nenhum lembrete para este contato ainda.',
+                          style: TextStyle(fontSize: 13, color: Color(0xFFCBD5E1)),
                         ),
-                        child: const Icon(Icons.alarm_rounded, color: Colors.white, size: 20),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final item = _items[idx];
+                      final canDelete = item.canDeleteBy(_currentUserId);
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.08),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: item.isOverdue
+                                ? const Color(0xFFEF4444).withOpacity(0.50)
+                                : Colors.white.withOpacity(0.16),
+                          ),
+                        ),
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Lembretes • ${widget.contact.name}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: Colors.white),
+                            Checkbox(
+                              value: item.isCompleted,
+                              activeColor: const Color(0xFF255784),
+                              side: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                              onChanged: (_) async {
+                                await ReminderService.toggleReminder(item);
+                                _load();
+                              },
                             ),
-                            Text(
-                              widget.contact.phoneNumber ?? 'Contato #${widget.contact.id}',
-                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          final saved = await ReminderEditorSheet.show(context, initialContact: widget.contact);
-                          if (saved == true) _load();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF255784),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        icon: const Icon(Icons.add_rounded, size: 17),
-                        label: const Text('Novo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: CircularProgressIndicator(color: Color(0xFF38BDF8), strokeWidth: 2.5),
-                    )
-                  else if (_items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Column(
-                        children: [
-                          Icon(Icons.notifications_none_rounded, size: 40, color: Colors.white.withOpacity(0.35)),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Nenhum lembrete para este contato ainda.',
-                            style: TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: _items.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (_, idx) {
-                          final item = _items[idx];
-                          final canDelete = item.canDeleteBy(_currentUserId);
-                          return Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.07),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: item.isOverdue
-                                    ? const Color(0xFFEF4444).withOpacity(0.45)
-                                    : Colors.white.withOpacity(0.14),
-                              ),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Checkbox(
-                                  value: item.isCompleted,
-                                  activeColor: const Color(0xFF3A75A4),
-                                  onChanged: (_) async {
-                                    await ReminderService.toggleReminder(item);
-                                    _load();
-                                  },
-                                ),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
                                     children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              item.title,
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: item.isCompleted ? const Color(0xFF94A3B8) : Colors.white,
-                                                decoration: item.isCompleted ? TextDecoration.lineThrough : null,
-                                              ),
-                                            ),
+                                      Expanded(
+                                        child: Text(
+                                          item.title,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: item.isCompleted ? const Color(0xFF94A3B8) : Colors.white,
+                                            decoration: item.isCompleted ? TextDecoration.lineThrough : null,
                                           ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: item.isShared
-                                                  ? const Color(0xFF10B981).withOpacity(0.18)
-                                                  : const Color(0xFF38BDF8).withOpacity(0.18),
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              item.isShared ? 'Equipe' : 'Individual',
-                                              style: TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: item.isShared ? const Color(0xFF34D399) : const Color(0xFF38BDF8),
-                                              ),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: item.isShared
+                                              ? const Color(0xFF10B981).withOpacity(0.18)
+                                              : Colors.white.withOpacity(0.12),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: item.isShared
+                                                ? const Color(0xFF34D399).withOpacity(0.35)
+                                                : Colors.white.withOpacity(0.22),
+                                            width: 0.7,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          item.isShared ? 'Equipe' : 'Individual',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: item.isShared ? const Color(0xFF34D399) : Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (item.description.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      item.description,
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFFE2E8F0)),
+                                    ),
+                                  ],
+                                  if (item.reminderDate != null || (item.isShared && item.createdByName.isNotEmpty)) ...[
+                                    const SizedBox(height: 5),
+                                    Row(
+                                      children: [
+                                        if (item.reminderDate != null) ...[
+                                          Icon(
+                                            Icons.access_time_rounded,
+                                            size: 12,
+                                            color: item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            dateFmt.format(item.reminderDate!),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24),
                                             ),
                                           ),
                                         ],
-                                      ),
-                                      if (item.description.isNotEmpty) ...[
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          item.description,
-                                          style: const TextStyle(fontSize: 12, color: Color(0xFFCBD5E1)),
-                                        ),
+                                        if (item.isShared && item.createdByName.isNotEmpty) ...[
+                                          if (item.reminderDate != null) const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              item.reminderDate != null
+                                                  ? '• por ${item.createdByName}'
+                                                  : 'por ${item.createdByName}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 10.5, color: Color(0xFFCBD5E1)),
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                      if (item.reminderDate != null || (item.isShared && item.createdByName.isNotEmpty)) ...[
-                                        const SizedBox(height: 5),
-                                        Row(
-                                          children: [
-                                            if (item.reminderDate != null) ...[
-                                              Icon(
-                                                Icons.access_time_rounded,
-                                                size: 12,
-                                                color: item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                dateFmt.format(item.reminderDate!),
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24),
-                                                ),
-                                              ),
-                                            ],
-                                            if (item.isShared && item.createdByName.isNotEmpty) ...[
-                                              if (item.reminderDate != null) const SizedBox(width: 8),
-                                              Expanded(
-                                                child: Text(
-                                                  item.reminderDate != null
-                                                      ? '• por ${item.createdByName}'
-                                                      : 'por ${item.createdByName}',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ],
-                                      if (item.labels.isNotEmpty) ...[
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 4,
-                                          runSpacing: 4,
-                                          children: item.labels
-                                              .map((l) => Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(0xFF255784).withOpacity(0.55),
-                                                      borderRadius: BorderRadius.circular(6),
-                                                    ),
-                                                    child: Text(l, style: const TextStyle(fontSize: 10, color: Colors.white)),
-                                                  ))
-                                              .toList(),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                Column(
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.edit_outlined, size: 17, color: Color(0xFF38BDF8)),
-                                      constraints: const BoxConstraints(),
-                                      padding: const EdgeInsets.all(6),
-                                      onPressed: () async {
-                                        final saved = await ReminderEditorSheet.show(context, editingReminder: item);
-                                        if (saved == true) _load();
-                                      },
                                     ),
-                                    if (canDelete)
-                                      IconButton(
-                                        icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFF87171)),
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.all(6),
-                                        onPressed: () async {
-                                          await ReminderService.deleteReminder(item);
-                                          _load();
-                                        },
-                                      ),
                                   ],
+                                  if (item.labels.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: item.labels
+                                          .map((l) => Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white.withOpacity(0.12),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.7),
+                                                ),
+                                                child: Text(l, style: const TextStyle(fontSize: 10, color: Colors.white)),
+                                              ))
+                                          .toList(),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Column(
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined, size: 17, color: Colors.white70),
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(6),
+                                  onPressed: () async {
+                                    final saved = await ReminderEditorSheet.show(context, editingReminder: item);
+                                    if (saved == true) _load();
+                                  },
                                 ),
+                                if (canDelete)
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFF87171)),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(6),
+                                    onPressed: () async {
+                                      await ReminderService.deleteReminder(item);
+                                      _load();
+                                    },
+                                  ),
                               ],
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
       ),
     );
   }
