@@ -52,6 +52,8 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   List<Conversation> _apiSearchResults = [];
   String _lastSearchQuery = '';
   int _searchPage = 1;
+  bool _isSearchingApi = false;
+  int _searchRequestSeq = 0;
   bool _isLoadingMoreSearch = false;
   bool _hasMoreSearchResults = true;
   bool _isContactsCollapsed = false;
@@ -591,52 +593,98 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     }
   }
 
-  // Realiza busca no servidor Chatwoot via API (conversas e contatos)
-  Future<void> _performApiSearch(String query) async {
-    if (_accountId == null) return;
+  Map<int, Conversation> _buildKnownConversationsMap() {
+    final map = <int, Conversation>{};
+    for (final c in _openConversationsCache) {
+      map[c.id] = c;
+    }
+    for (final c in _resolvedConversationsCache) {
+      map[c.id] = c;
+    }
+    for (final c in _conversations) {
+      map[c.id] = c;
+    }
+    return map;
+  }
+
+  // Realiza busca no servidor Chatwoot via API (mensagens V2, conversas V1/V2 e contatos)
+  Future<void> _performApiSearch(String query, int reqSeq) async {
+    if (_accountId == null) {
+      if (mounted && reqSeq == _searchRequestSeq) {
+        setState(() => _isSearchingApi = false);
+      }
+      return;
+    }
     try {
       final q = query.trim();
-      final convs = await ChatwootService.searchConversationsApi(
-        accountId: _accountId!,
-        query: q,
-        page: 1,
-      );
+      final knownMap = _buildKnownConversationsMap();
+
+      // Busca conversas/mensagens (V2 + V1) e contatos em paralelo
+      final results = await Future.wait<dynamic>([
+        ChatwootService.searchConversationsApi(
+          accountId: _accountId!,
+          query: q,
+          page: 1,
+          knownConversations: knownMap,
+        ),
+        ChatwootService.searchContactsApi(
+          accountId: _accountId!,
+          query: q,
+          page: 1,
+        ),
+      ]);
+
+      if (!mounted || reqSeq != _searchRequestSeq) return;
+
+      final convs = results[0] as List<Conversation>;
+      final contacts = results[1] as List<Map<String, dynamic>>;
 
       final Map<int, Conversation> newMap = {};
       for (final c in convs) {
         newMap[c.id] = c;
       }
 
-      // Busca contatos correspondentes e traz suas conversas
-      final contacts = await ChatwootService.searchContactsApi(
-        accountId: _accountId!,
-        query: q,
-        page: 1,
-      );
-
-      for (final contact in contacts.take(20)) {
-        final cid = contact['id'] is int ? contact['id'] as int : int.tryParse(contact['id']?.toString() ?? '');
-        if (cid != null) {
-          try {
-            final cConvs = await ChatwootService.getContactConversations(
-              accountId: _accountId!,
-              contactId: cid,
-            );
-            for (final c in cConvs) {
-              newMap[c.id] = c;
+      // Busca conversas dos contatos correspondentes em paralelo
+      if (contacts.isNotEmpty) {
+        final contactConvsLists = await Future.wait(
+          contacts.take(15).map((contact) async {
+            final cid = contact['id'] is int
+                ? contact['id'] as int
+                : int.tryParse(contact['id']?.toString() ?? '');
+            if (cid == null) return <Conversation>[];
+            try {
+              return await ChatwootService.getContactConversations(
+                accountId: _accountId!,
+                contactId: cid,
+              );
+            } catch (_) {
+              return <Conversation>[];
             }
-          } catch (_) {}
+          }),
+        );
+
+        if (!mounted || reqSeq != _searchRequestSeq) return;
+
+        for (final list in contactConvsLists) {
+          for (final c in list) {
+            newMap.putIfAbsent(c.id, () => c);
+          }
         }
       }
 
-      if (mounted) {
+      if (mounted && reqSeq == _searchRequestSeq) {
         setState(() {
           _apiSearchResults = newMap.values.toList();
           _searchPage = 1;
           _hasMoreSearchResults = _apiSearchResults.isNotEmpty;
+          _isSearchingApi = false;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted && reqSeq == _searchRequestSeq) {
+        setState(() => _isSearchingApi = false);
+      }
+    }
   }
 
   // Carrega mais páginas de busca (botão no fim da lista: "Carregar mensagens mais antigas")
@@ -649,6 +697,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         accountId: _accountId!,
         query: query.trim(),
         page: nextPage,
+        knownConversations: _buildKnownConversationsMap(),
       );
 
       if (mounted) {
@@ -660,10 +709,19 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
             final Map<int, Conversation> existingMap = {
               for (final c in _apiSearchResults) c.id: c,
             };
+            int added = 0;
             for (final c in moreConvs) {
-              existingMap[c.id] = c;
+              if (!existingMap.containsKey(c.id)) added++;
+              existingMap[c.id] = existingMap.containsKey(c.id)
+                  ? existingMap[c.id]!.copyWith(
+                      searchMatchSnippet: existingMap[c.id]!.searchMatchSnippet ?? c.searchMatchSnippet,
+                      searchMatchMessageId: existingMap[c.id]!.searchMatchMessageId ?? c.searchMatchMessageId,
+                      isApiSearchMatch: existingMap[c.id]!.isApiSearchMatch || c.isApiSearchMatch,
+                    )
+                  : c;
             }
             _apiSearchResults = existingMap.values.toList();
+            if (added == 0) _hasMoreSearchResults = false;
           }
           _isLoadingMoreSearch = false;
         });
@@ -676,25 +734,38 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   void _onSearchChanged(String text) {
     final query = text.trim();
     if (query.isEmpty) {
+      _searchDebounceTimer?.cancel();
+      _searchRequestSeq++;
       _apiSearchResults = [];
       _lastSearchQuery = '';
       _searchPage = 1;
+      _isSearchingApi = false;
       _hasMoreSearchResults = true;
       _searchCategory = 'all';
       setState(() {});
       return;
     }
 
-    setState(() {});
-
     // Dispara busca na API se o termo tiver 2+ caracteres
     if (query.length >= 2 && query != _lastSearchQuery) {
       _lastSearchQuery = query;
+      _apiSearchResults = [];
+      _searchPage = 1;
+      _hasMoreSearchResults = true;
+      _isSearchingApi = true;
+      final reqSeq = ++_searchRequestSeq;
       _searchDebounceTimer?.cancel();
-      _searchDebounceTimer = Timer(const Duration(milliseconds: 350), () {
-        _performApiSearch(query);
+      _searchDebounceTimer = Timer(const Duration(milliseconds: 300), () {
+        _performApiSearch(query, reqSeq);
       });
+    } else if (query.length < 2) {
+      _searchDebounceTimer?.cancel();
+      _searchRequestSeq++;
+      _apiSearchResults = [];
+      _isSearchingApi = false;
     }
+
+    setState(() {});
   }
 
   String _formatTime(DateTime dateTime) {
@@ -823,12 +894,19 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         final lastMsgMatch = normLastMsg.contains(normalizedQuery);
 
         String? matchingMsgContent;
-        if (lastMsgMatch && item.lastMessageContent.isNotEmpty) {
+        int? matchingMsgId = item.searchMatchMessageId;
+
+        // 1. Prioriza o trecho exato retornado pelo endpoint V2 /search/messages ou hidratação da API
+        if (item.searchMatchSnippet != null && item.searchMatchSnippet!.trim().isNotEmpty) {
+          matchingMsgContent = item.searchMatchSnippet!.trim();
+        }
+
+        // 2. Fallback local na última mensagem ou lista inline de mensagens
+        if (matchingMsgContent == null && lastMsgMatch && item.lastMessageContent.isNotEmpty) {
           matchingMsgContent = item.lastMessageContent;
         }
 
-        // Se o item contém lista de mensagens internas (como retornado da busca do Chatwoot)
-        if (item.messageContents != null) {
+        if (matchingMsgContent == null && item.messageContents != null) {
           for (final c in item.messageContents!.reversed) {
             final norm = _normalizeSearch(c);
             if (norm.contains(normalizedQuery)) {
@@ -838,8 +916,15 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           }
         }
 
+        final bool isContactMatch = nameMatch || phoneMatch || emailMatch || idMatch || channelMatch;
+
+        // 3. NUNCA descarta conversas retornadas pela busca q= do servidor Chatwoot!
+        if (matchingMsgContent == null && !isContactMatch && item.isApiSearchMatch) {
+          matchingMsgContent = 'Mensagem com "$rawQuery" encontrada nesta conversa';
+        }
+
         // Classificação exata estilo Extensão Chatwoot
-        if (nameMatch || phoneMatch || emailMatch || idMatch || channelMatch) {
+        if (isContactMatch) {
           contactsMatches.add(item.copyWith(
             searchMatchType: 'contact',
           ));
@@ -849,9 +934,13 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           messagesMatches.add(item.copyWith(
             searchMatchType: 'message',
             searchMatchSnippet: matchingMsgContent,
+            searchMatchMessageId: matchingMsgId,
           ));
         }
       }
+
+      contactsMatches.sort((a, b) => b.lastActivityAt.compareTo(a.lastActivityAt));
+      messagesMatches.sort((a, b) => b.lastActivityAt.compareTo(a.lastActivityAt));
     }
 
     final totalSearchMatches = contactsMatches.length + messagesMatches.length;
@@ -927,22 +1016,46 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                           // Visualização de Busca Estilo Extensão
                           : totalSearchMatches == 0
                               ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.search_off_rounded, size: 48, color: Color(0xFF64748B)),
-                                      const SizedBox(height: 12),
-                                      const Text(
-                                        'Nenhum resultado encontrado',
-                                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        'Não foram encontrados resultados contendo "$rawQuery".',
-                                        style: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
-                                      ),
-                                    ],
-                                  ),
+                                  child: _isSearchingApi
+                                      ? Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const SizedBox(
+                                              width: 28,
+                                              height: 28,
+                                              child: CircularProgressIndicator(
+                                                color: Color(0xFF6BA5D4),
+                                                strokeWidth: 2.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 14),
+                                            const Text(
+                                              'Buscando conversas e mensagens...',
+                                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              'Pesquisando "$rawQuery" em todo o histórico.',
+                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
+                                            ),
+                                          ],
+                                        )
+                                      : Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.search_off_rounded, size: 48, color: Color(0xFF64748B)),
+                                            const SizedBox(height: 12),
+                                            const Text(
+                                              'Nenhum resultado encontrado',
+                                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              'Não foram encontrados resultados contendo "$rawQuery".',
+                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
+                                            ),
+                                          ],
+                                        ),
                                 )
                               : ListView(
                                   controller: _scrollController,
@@ -974,6 +1087,17 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                                   color: Colors.white,
                                                 ),
                                               ),
+                                              if (_isSearchingApi) ...[
+                                                const SizedBox(width: 8),
+                                                const SizedBox(
+                                                  width: 11,
+                                                  height: 11,
+                                                  child: CircularProgressIndicator(
+                                                    color: Color(0xFF6BA5D4),
+                                                    strokeWidth: 1.8,
+                                                  ),
+                                                ),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -1865,7 +1989,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     // Subtítulo: Se veio de correspondência de mensagem, mostra 💬 "trecho"
     final bool isSnippet = conv.searchMatchSnippet != null && conv.searchMatchSnippet!.isNotEmpty;
     final String messageDisplay = isSnippet
-        ? '💬 "${conv.searchMatchSnippet!}"'
+        ? (conv.searchMatchSnippet!.startsWith('Mensagem com "')
+            ? '💬 ${conv.searchMatchSnippet!}'
+            : '💬 "${conv.searchMatchSnippet!}"')
         : _cleanMessagePreview(conv.lastMessageContent);
 
     final rowContent = Material(
@@ -1894,7 +2020,10 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           await Navigator.push(
             context,
             ExpressivePageRoute(
-              builder: (_) => ChatDetailScreen(conversation: conv),
+              builder: (_) => ChatDetailScreen(
+                conversation: conv,
+                targetMessageId: conv.searchMatchMessageId,
+              ),
             ),
           );
           _loadConversations();

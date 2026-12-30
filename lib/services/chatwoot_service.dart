@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/network/api_client.dart';
+import '../models/canned_response.dart';
 import '../models/conversation.dart';
 import '../models/message.dart';
 
@@ -301,39 +304,274 @@ class ChatwootService {
     return result;
   }
 
-  /// Busca profunda de conversas na API do Chatwoot (estilo extensão)
+  static String _normalizeForSearch(String? text) {
+    if (text == null || text.isEmpty) return '';
+    const withDia = 'ÀÁÂÃÄÅàáâãäåÒÓÔÕÖØòóôõöøÈÉÊËèéêëÇçÌÍÎÏìíîïÙÚÛÜùúûüÿÑñ';
+    const withoutDia = 'AAAAAAaaaaaaOOOOOOooooooEEEEeeeeCcIIIIiiiiUUUUuuuuyNn';
+    String result = text;
+    for (int i = 0; i < withDia.length; i++) {
+      result = result.replaceAll(withDia[i], withoutDia[i]);
+    }
+    return result.toLowerCase().trim();
+  }
+
+  static List<Map<String, dynamic>> _extractV2SearchMessages(dynamic data) {
+    if (data == null) return [];
+    List<dynamic>? rawList;
+    if (data is Map) {
+      final payload = data['payload'];
+      final nestedPayload = data['data'] is Map ? (data['data'] as Map)['payload'] : null;
+      if (payload is Map && payload['messages'] is List) {
+        rawList = payload['messages'] as List;
+      } else if (nestedPayload is Map && nestedPayload['messages'] is List) {
+        rawList = nestedPayload['messages'] as List;
+      } else if (data['messages'] is List) {
+        rawList = data['messages'] as List;
+      } else if (payload is List && payload.isNotEmpty && payload.first is Map && (payload.first as Map).containsKey('conversation_id')) {
+        rawList = payload;
+      }
+    }
+    if (rawList == null) return [];
+    return rawList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+  }
+
+  static List<Conversation> _extractV2SearchConversations(dynamic data, int accountId) {
+    if (data is! Map) return [];
+    List<dynamic>? rawList;
+    final payload = data['payload'];
+    final nestedPayload = data['data'] is Map ? (data['data'] as Map)['payload'] : null;
+    if (payload is Map && payload['conversations'] is List) {
+      rawList = payload['conversations'] as List;
+    } else if (nestedPayload is Map && nestedPayload['conversations'] is List) {
+      rawList = nestedPayload['conversations'] as List;
+    }
+    if (rawList == null) return [];
+
+    final result = <Conversation>[];
+    for (final item in rawList) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      if (map['meta'] is Map && (map['meta'] as Map)['sender'] is Map) {
+        try {
+          result.add(Conversation.fromJson(map));
+          continue;
+        } catch (_) {}
+      }
+      final contact = map['contact'] is Map
+          ? Map<String, dynamic>.from(map['contact'] as Map)
+          : (map['sender'] is Map ? Map<String, dynamic>.from(map['sender'] as Map) : <String, dynamic>{});
+      final msgObj = map['message'] is Map
+          ? Map<String, dynamic>.from(map['message'] as Map)
+          : (map['last_non_activity_message'] is Map
+              ? Map<String, dynamic>.from(map['last_non_activity_message'] as Map)
+              : null);
+      final normalized = <String, dynamic>{
+        'id': map['id'],
+        'account_id': map['account_id'] ?? accountId,
+        'inbox_id': map['inbox_id'] ?? (map['inbox'] is Map ? (map['inbox'] as Map)['id'] : 0),
+        'inbox': map['inbox'],
+        'status': map['status'] ?? 'open',
+        'unread_count': map['unread_count'] ?? 0,
+        'last_activity_at': msgObj?['created_at'] ?? map['last_activity_at'] ?? map['created_at'],
+        'meta': {
+          'sender': contact,
+          'assignee': map['agent'] ?? map['assignee'],
+        },
+        'last_non_activity_message': msgObj,
+        'messages': msgObj != null ? [msgObj] : const [],
+      };
+      try {
+        result.add(Conversation.fromJson(normalized));
+      } catch (_) {}
+    }
+    return result;
+  }
+
+  /// Busca profunda de conversas e mensagens na API do Chatwoot (V2 + V1, idêntica ao Chatwoot Web)
   static Future<List<Conversation>> searchConversationsApi({
     required int accountId,
     required String query,
     int page = 1,
+    Map<int, Conversation>? knownConversations,
   }) async {
     final dio = await ApiClient.getInstance();
-    final qEncoded = Uri.encodeComponent(query.trim());
+    final trimmedQuery = query.trim();
+    if (trimmedQuery.isEmpty) return [];
+    final normalizedQuery = _normalizeForSearch(trimmedQuery);
+    final qEncoded = Uri.encodeComponent(trimmedQuery);
     final Map<int, Conversation> resultsMap = {};
+    final Map<int, ({String content, int? messageId})> messageMatches = {};
+    final Set<int> textMatchedIds = {};
 
-    // 1. Endpoint /conversations/search?q=...
-    try {
-      final res1 = await dio.get('/api/v1/accounts/$accountId/conversations/search?q=$qEncoded&page=$page');
-      if (res1.statusCode == 200 && res1.data != null) {
-        final convs = _extractConversations(res1.data);
-        for (final c in convs) {
-          resultsMap[c.id] = c;
+    // Executa V2 search/messages, V2 search/conversations, V1 conversations/search e V1 conversations?status=all&q= em paralelo
+    final responses = await Future.wait<dynamic>([
+      dio.get('/api/v2/accounts/$accountId/search/messages?q=$qEncoded&page=$page').catchError((_) => null),
+      dio.get('/api/v2/accounts/$accountId/search/conversations?q=$qEncoded&page=$page').catchError((_) => null),
+      dio.get('/api/v1/accounts/$accountId/conversations/search?q=$qEncoded&page=$page').catchError((_) => null),
+      dio.get('/api/v1/accounts/$accountId/conversations?status=all&q=$qEncoded&page=$page').catchError((_) => null),
+    ]);
+
+    var v2Messages = (responses[0]?.statusCode == 200)
+        ? _extractV2SearchMessages(responses[0]?.data)
+        : <Map<String, dynamic>>[];
+    var v2Convs = (responses[1]?.statusCode == 200)
+        ? _extractV2SearchConversations(responses[1]?.data, accountId)
+        : <Conversation>[];
+
+    // Fallback: endpoint unificado /api/v2/accounts/{id}/search na página 1
+    if (page == 1 && v2Messages.isEmpty && v2Convs.isEmpty) {
+      try {
+        final v2Unified = await dio.get('/api/v2/accounts/$accountId/search?q=$qEncoded');
+        if (v2Unified.statusCode == 200 && v2Unified.data != null) {
+          v2Messages = _extractV2SearchMessages(v2Unified.data);
+          v2Convs = _extractV2SearchConversations(v2Unified.data, accountId);
+        }
+      } catch (_) {}
+    }
+
+    // 1. V1 endpoints (conversations/search e conversations?status=all&q=)
+    for (final res in [responses[2], responses[3]]) {
+      if (res != null && res.statusCode == 200 && res.data != null) {
+        for (final c in _extractConversations(res.data)) {
+          resultsMap[c.id] = c.copyWith(isApiSearchMatch: true);
+          textMatchedIds.add(c.id);
         }
       }
-    } catch (_) {}
+    }
 
-    // 2. Endpoint /conversations?status=all&q=...
-    try {
-      final res2 = await dio.get('/api/v1/accounts/$accountId/conversations?status=all&q=$qEncoded&page=$page');
-      if (res2.statusCode == 200 && res2.data != null) {
-        final convs = _extractConversations(res2.data);
-        for (final c in convs) {
-          resultsMap[c.id] = c;
+    // 2. V2 conversations
+    for (final c in v2Convs) {
+      resultsMap.putIfAbsent(c.id, () => c.copyWith(isApiSearchMatch: true));
+      textMatchedIds.add(c.id);
+    }
+
+    // 3. V2 messages (traz o trecho exato da mensagem e o messageId em TODO o histórico!)
+    final List<int> missingConvIds = [];
+    final Map<int, Map<String, dynamic>> fallbackMsgByConvId = {};
+
+    for (final msg in v2Messages) {
+      final rawCid = msg['conversation_id'];
+      final cid = rawCid is int ? rawCid : int.tryParse(rawCid?.toString() ?? '');
+      if (cid == null || cid <= 0) continue;
+
+      textMatchedIds.add(cid);
+      final content = (msg['content']?.toString() ?? '').trim();
+      final rawMsgId = msg['id'];
+      final msgId = rawMsgId is int ? rawMsgId : int.tryParse(rawMsgId?.toString() ?? '');
+
+      if (content.isNotEmpty && !messageMatches.containsKey(cid)) {
+        messageMatches[cid] = (content: content, messageId: msgId);
+      }
+
+      if (!resultsMap.containsKey(cid)) {
+        final cached = knownConversations?[cid];
+        if (cached != null) {
+          resultsMap[cid] = cached.copyWith(isApiSearchMatch: true);
+        } else if (!fallbackMsgByConvId.containsKey(cid)) {
+          fallbackMsgByConvId[cid] = msg;
+          missingConvIds.add(cid);
         }
       }
-    } catch (_) {}
+    }
 
-    return resultsMap.values.toList();
+    // Hidrata conversas encontradas pelo /v2/search/messages para garantir nome/avatar do CLIENTE real
+    if (missingConvIds.isNotEmpty) {
+      final toFetch = missingConvIds.take(20).toList();
+      final fetchedList = await Future.wait(
+        toFetch.map((cid) => getConversationById(accountId: accountId, conversationId: cid)),
+      );
+
+      for (int i = 0; i < toFetch.length; i++) {
+        final cid = toFetch[i];
+        final hydrated = fetchedList[i];
+        if (hydrated != null) {
+          resultsMap[cid] = hydrated.copyWith(isApiSearchMatch: true);
+        } else {
+          final msg = fallbackMsgByConvId[cid];
+          if (msg != null) {
+            final sender = msg['sender'] is Map ? Map<String, dynamic>.from(msg['sender'] as Map) : <String, dynamic>{};
+            final isAgent = msg['message_type'] == 1 || sender['type'] == 'user';
+            final synthetic = Conversation.fromJson({
+              'id': cid,
+              'account_id': accountId,
+              'inbox_id': msg['inbox_id'] ?? 0,
+              'status': 'open',
+              'unread_count': 0,
+              'last_activity_at': msg['created_at'],
+              'meta': {
+                'sender': isAgent
+                    ? {'id': 0, 'name': 'Conversa #$cid'}
+                    : sender,
+              },
+              'last_non_activity_message': {'content': msg['content']?.toString() ?? ''},
+            });
+            resultsMap[cid] = synthetic.copyWith(isApiSearchMatch: true);
+          }
+        }
+      }
+    }
+
+    // 4. Fallback de snippet para servidores sem /v2/search/messages:
+    //    Se a conversa veio do V1 q= mas o termo não está no contato nem na última mensagem,
+    //    busca mensagens recentes dessa conversa para destacar o trecho exato.
+    final List<int> convsNeedingSnippet = [];
+    for (final cid in textMatchedIds) {
+      if (messageMatches.containsKey(cid)) continue;
+      final conv = resultsMap[cid];
+      if (conv == null) continue;
+      final matchesBasic = _normalizeForSearch(conv.contact.name).contains(normalizedQuery) ||
+          _normalizeForSearch(conv.contact.phoneNumber).contains(normalizedQuery) ||
+          _normalizeForSearch(conv.contact.email).contains(normalizedQuery) ||
+          _normalizeForSearch(conv.lastMessageContent).contains(normalizedQuery);
+      if (!matchesBasic) {
+        convsNeedingSnippet.add(cid);
+      }
+    }
+
+    if (convsNeedingSnippet.isNotEmpty) {
+      await Future.wait(
+        convsNeedingSnippet.take(8).map((cid) async {
+          try {
+            final res = await dio.get('/api/v1/accounts/$accountId/conversations/$cid/messages');
+            if (res.statusCode == 200 && res.data != null) {
+              final raw = res.data is Map ? (res.data['payload'] ?? res.data) : res.data;
+              if (raw is List) {
+                for (int i = raw.length - 1; i >= 0; i--) {
+                  final m = raw[i];
+                  if (m is Map && m['content'] != null) {
+                    final content = m['content'].toString().trim();
+                    if (_normalizeForSearch(content).contains(normalizedQuery)) {
+                      final mid = m['id'] is int ? m['id'] as int : int.tryParse(m['id']?.toString() ?? '');
+                      messageMatches[cid] = (content: content, messageId: mid);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }),
+      );
+    }
+
+    // Anexa os trechos de mensagem encontrados diretamente em cada Conversation
+    final List<Conversation> finalResults = [];
+    for (final entry in resultsMap.entries) {
+      final cid = entry.key;
+      var conv = entry.value.copyWith(isApiSearchMatch: textMatchedIds.contains(cid) || entry.value.isApiSearchMatch);
+      final matchInfo = messageMatches[cid];
+      if (matchInfo != null) {
+        conv = conv.copyWith(
+          searchMatchType: 'message',
+          searchMatchSnippet: matchInfo.content,
+          searchMatchMessageId: matchInfo.messageId,
+          isApiSearchMatch: true,
+        );
+      }
+      finalResults.add(conv);
+    }
+
+    return finalResults;
   }
 
   /// Busca contatos na API do Chatwoot (estilo extensão)
@@ -467,47 +705,19 @@ class ChatwootService {
     }
   }
 
-  /// Carrega mais páginas de busca (paginação de conversas mais antigas estilo extensão)
+  /// Carrega mais páginas de busca (paginação de conversas e mensagens mais antigas)
   static Future<List<Conversation>> searchMoreConversations({
     required int accountId,
     required String query,
     required int page,
+    Map<int, Conversation>? knownConversations,
   }) async {
-    final dio = await ApiClient.getInstance();
-    final qEncoded = Uri.encodeComponent(query.trim());
-    final Map<int, Conversation> resultsMap = {};
-
-    try {
-      final res1 = await dio.get('/api/v1/accounts/$accountId/conversations/search?q=$qEncoded&page=$page');
-      if (res1.statusCode == 200 && res1.data != null) {
-        final convs = _extractConversations(res1.data);
-        for (final c in convs) {
-          resultsMap[c.id] = c;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      final res2 = await dio.get('/api/v1/accounts/$accountId/conversations?status=all&q=$qEncoded&page=$page');
-      if (res2.statusCode == 200 && res2.data != null) {
-        final convs = _extractConversations(res2.data);
-        for (final c in convs) {
-          resultsMap[c.id] = c;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      final res3 = await dio.get('/api/v1/accounts/$accountId/conversations?status=all&page=$page');
-      if (res3.statusCode == 200 && res3.data != null) {
-        final convs = _extractConversations(res3.data);
-        for (final c in convs) {
-          resultsMap[c.id] = c;
-        }
-      }
-    } catch (_) {}
-
-    return resultsMap.values.toList();
+    return searchConversationsApi(
+      accountId: accountId,
+      query: query,
+      page: page,
+      knownConversations: knownConversations,
+    );
   }
 
   /// Helper para verificar se um texto consiste unicamente de emojis
@@ -1359,5 +1569,196 @@ class ChatwootService {
     } catch (e) {
       return {'success': false, 'error': e.toString()};
     }
+  }
+
+  // =========================================================================
+  // MENSAGENS RÁPIDAS (CANNED RESPONSES) — API NATIVA DO CHATWOOT + CACHE
+  // =========================================================================
+
+  static String _cannedCacheKey(int accountId) => 'canned_responses_cache_$accountId';
+
+  static Future<List<CannedResponse>> getCachedCannedResponses(int accountId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cannedCacheKey(accountId));
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((m) => CannedResponse.fromJson(Map<String, dynamic>.from(m)))
+            .where((c) => c.shortCode.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<void> saveCachedCannedResponses(int accountId, List<CannedResponse> items) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cannedCacheKey(accountId),
+        jsonEncode(items.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  /// Lista todas as Respostas Prontas (Canned Responses) da conta no Chatwoot
+  static Future<List<CannedResponse>> getCannedResponses({
+    required int accountId,
+    String? search,
+  }) async {
+    final dio = await ApiClient.getInstance();
+    try {
+      final queryParams = <String, dynamic>{};
+      if (search != null && search.trim().isNotEmpty) {
+        queryParams['search'] = search.trim();
+      }
+      final res = await dio.get(
+        '/api/v1/accounts/$accountId/canned_responses',
+        queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      );
+      if (res.statusCode == 200 && res.data != null) {
+        final raw = res.data is List
+            ? res.data as List
+            : (res.data is Map ? (res.data['payload'] ?? res.data['data'] ?? const []) : const []);
+        if (raw is List) {
+          final parsed = raw
+              .whereType<Map>()
+              .map((m) => CannedResponse.fromJson(Map<String, dynamic>.from(m)))
+              .where((c) => c.shortCode.isNotEmpty)
+              .toList()
+            ..sort((a, b) => a.shortCode.toLowerCase().compareTo(b.shortCode.toLowerCase()));
+          if (search == null || search.trim().isEmpty) {
+            await saveCachedCannedResponses(accountId, parsed);
+          }
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    return getCachedCannedResponses(accountId);
+  }
+
+  /// Cria uma nova Mensagem Rápida no Chatwoot (`POST /canned_responses`)
+  static Future<({CannedResponse? item, String? error})> createCannedResponse({
+    required int accountId,
+    required String shortCode,
+    required String content,
+  }) async {
+    final dio = await ApiClient.getInstance();
+    try {
+      final res = await dio.post(
+        '/api/v1/accounts/$accountId/canned_responses',
+        data: {
+          'short_code': shortCode.trim(),
+          'content': content.trim(),
+        },
+        options: Options(validateStatus: (s) => s != null && s < 600),
+      );
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final data = res.data;
+        final map = data is Map
+            ? (data['payload'] is Map
+                ? Map<String, dynamic>.from(data['payload'] as Map)
+                : Map<String, dynamic>.from(data))
+            : null;
+        if (map != null) {
+          final created = CannedResponse.fromJson(map);
+          final cached = await getCachedCannedResponses(accountId);
+          cached.removeWhere((e) => e.id == created.id);
+          cached.insert(0, created);
+          await saveCachedCannedResponses(accountId, cached);
+          return (item: created, error: null);
+        }
+      }
+      final errMsg = _extractCannedError(res.data, res.statusCode);
+      return (item: null, error: errMsg);
+    } on DioException catch (e) {
+      return (item: null, error: _extractCannedError(e.response?.data, e.response?.statusCode));
+    } catch (e) {
+      return (item: null, error: 'Erro ao salvar mensagem rápida: $e');
+    }
+  }
+
+  /// Atualiza uma Mensagem Rápida existente (`PATCH /canned_responses/{id}`)
+  static Future<({CannedResponse? item, String? error})> updateCannedResponse({
+    required int accountId,
+    required int id,
+    required String shortCode,
+    required String content,
+  }) async {
+    final dio = await ApiClient.getInstance();
+    try {
+      final res = await dio.patch(
+        '/api/v1/accounts/$accountId/canned_responses/$id',
+        data: {
+          'short_code': shortCode.trim(),
+          'content': content.trim(),
+        },
+        options: Options(validateStatus: (s) => s != null && s < 600),
+      );
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final data = res.data;
+        final map = data is Map
+            ? (data['payload'] is Map
+                ? Map<String, dynamic>.from(data['payload'] as Map)
+                : Map<String, dynamic>.from(data))
+            : null;
+        if (map != null) {
+          final updated = CannedResponse.fromJson(map);
+          final cached = await getCachedCannedResponses(accountId);
+          final idx = cached.indexWhere((e) => e.id == updated.id);
+          if (idx >= 0) {
+            cached[idx] = updated;
+          } else {
+            cached.insert(0, updated);
+          }
+          await saveCachedCannedResponses(accountId, cached);
+          return (item: updated, error: null);
+        }
+      }
+      return (item: null, error: _extractCannedError(res.data, res.statusCode));
+    } on DioException catch (e) {
+      return (item: null, error: _extractCannedError(e.response?.data, e.response?.statusCode));
+    } catch (e) {
+      return (item: null, error: 'Erro ao atualizar mensagem rápida: $e');
+    }
+  }
+
+  /// Exclui uma Mensagem Rápida (`DELETE /canned_responses/{id}`)
+  static Future<bool> deleteCannedResponse({
+    required int accountId,
+    required int id,
+  }) async {
+    final dio = await ApiClient.getInstance();
+    try {
+      final res = await dio.delete('/api/v1/accounts/$accountId/canned_responses/$id');
+      if (res.statusCode == 200 || res.statusCode == 204) {
+        final cached = await getCachedCannedResponses(accountId);
+        cached.removeWhere((e) => e.id == id);
+        await saveCachedCannedResponses(accountId, cached);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String _extractCannedError(dynamic data, int? statusCode) {
+    if (statusCode == 401 || statusCode == 403) {
+      return 'Sua conta não possui permissão para alterar respostas prontas no Chatwoot.';
+    }
+    if (data is Map) {
+      if (data['message'] != null) return data['message'].toString();
+      if (data['error'] != null) return data['error'].toString();
+      if (data['errors'] is List && (data['errors'] as List).isNotEmpty) {
+        return (data['errors'] as List).join(', ');
+      }
+    }
+    return statusCode != null
+        ? 'Não foi possível salvar (HTTP $statusCode).'
+        : 'Falha de conexão com o servidor Chatwoot.';
   }
 }

@@ -18,6 +18,7 @@ import '../../core/theme/app_liquid_glass.dart';
 import '../../services/chatwoot_service.dart';
 import '../../services/gemini_service.dart';
 import '../../widgets/auto_hide_scroll_header.dart';
+import '../../widgets/canned_response_sheets.dart';
 import '../../widgets/frosted_modal_shell.dart';
 import '../setup_screen.dart';
 
@@ -1586,6 +1587,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 2.5. Seção: Mensagens Rápidas (/)
+          _buildSectionHeader('MENSAGENS RÁPIDAS (/)', Icons.bolt_rounded),
+          _buildFrostedCard(
+            child: InkWell(
+              onTap: () {
+                if (_accountId == null) return;
+                HapticFeedback.lightImpact();
+                ManageCannedResponsesSheet.show(context, accountId: _accountId!);
+              },
+              borderRadius: BorderRadius.circular(18),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 18),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Gerenciar Mensagens Rápidas',
+                            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Crie, edite ou remova atalhos / sincronizados com o Chatwoot',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8), size: 20),
+                  ],
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 16),

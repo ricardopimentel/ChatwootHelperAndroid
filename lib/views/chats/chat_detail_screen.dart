@@ -21,6 +21,7 @@ import '../../core/theme/app_liquid_glass.dart';
 import '../../core/storage/messages_cache_service.dart';
 import '../../core/storage/conversations_cache_service.dart';
 import '../../core/utils/media_compress_service.dart';
+import '../../models/canned_response.dart';
 import '../../models/contact.dart';
 import '../../models/conversation.dart';
 import '../../models/message.dart';
@@ -29,6 +30,7 @@ import '../../services/gemini_service.dart';
 import '../../services/reminder_service.dart';
 import '../../models/reminder.dart';
 import '../../widgets/audio_player_widget.dart';
+import '../../widgets/canned_response_sheets.dart';
 import '../../widgets/emoji_picker_panel.dart';
 import '../../widgets/forward_message_modal.dart';
 import '../../widgets/frosted_modal_shell.dart';
@@ -296,6 +298,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String? _currentAssigneeName;
   int? _currentAssigneeId;
   int? _currentUserId;
+  String? _currentUserName;
   String? _currentUserAvatar;
   String? _playingAudioUrl;
 
@@ -347,6 +350,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   int _mentionMatchStart = 0;
   int _mentionMatchEnd = 0;
 
+  // Mensagens Rápidas (atalho "/")
+  List<CannedResponse> _cannedResponses = [];
+  bool _showQuickReplyPicker = false;
+  String _quickReplyQuery = '';
+  int _quickReplyMatchStart = 0;
+  int _quickReplyMatchEnd = 0;
+
   @override
   void initState() {
     super.initState();
@@ -387,7 +397,149 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _startPolling();
     _markAsRead();
     _loadInboxAgents();
-    _messageController.addListener(_checkMentionTrigger);
+    _loadCannedResponses();
+    _messageController.addListener(_onComposerTextChanged);
+  }
+
+  Future<void> _loadCannedResponses() async {
+    final cached = await ChatwootService.getCachedCannedResponses(widget.conversation.accountId);
+    if (cached.isNotEmpty && mounted) {
+      setState(() => _cannedResponses = cached);
+    }
+    try {
+      final fresh = await ChatwootService.getCannedResponses(
+        accountId: widget.conversation.accountId,
+      );
+      if (mounted) {
+        setState(() => _cannedResponses = fresh);
+      }
+    } catch (_) {}
+  }
+
+  void _onComposerTextChanged() {
+    _checkMentionTrigger();
+    _checkQuickReplyTrigger();
+  }
+
+  String _normalizeQuickReplyText(String text) {
+    const withDia = 'ÀÁÂÃÄÅàáâãäåÒÓÔÕÖØòóôõöøÈÉÊËèéêëÇçÌÍÎÏìíîïÙÚÛÜùúûüÿÑñ';
+    const withoutDia = 'AAAAAAaaaaaaOOOOOOooooooEEEEeeeeCcIIIIiiiiUUUUuuuuyNn';
+    var result = text;
+    for (int i = 0; i < withDia.length; i++) {
+      result = result.replaceAll(withDia[i], withoutDia[i]);
+    }
+    return result.toLowerCase().trim();
+  }
+
+  List<CannedResponse> _filteredQuickReplies() {
+    final q = _normalizeQuickReplyText(_quickReplyQuery);
+    if (q.isEmpty) return _cannedResponses;
+    final exactPrefix = <CannedResponse>[];
+    final partial = <CannedResponse>[];
+    for (final item in _cannedResponses) {
+      final sc = _normalizeQuickReplyText(item.shortCode);
+      final body = _normalizeQuickReplyText(item.content);
+      if (sc.startsWith(q)) {
+        exactPrefix.add(item);
+      } else if (sc.contains(q) || body.contains(q)) {
+        partial.add(item);
+      }
+    }
+    return [...exactPrefix, ...partial];
+  }
+
+  void _checkQuickReplyTrigger() {
+    final text = _messageController.text;
+    final selection = _messageController.selection;
+    if (!selection.isValid || selection.baseOffset < 0 || selection.baseOffset > text.length) {
+      if (_showQuickReplyPicker) setState(() => _showQuickReplyPicker = false);
+      return;
+    }
+
+    final textBeforeCursor = text.substring(0, selection.baseOffset);
+    // Só dispara "/" no início da frase ou após espaço/quebra de linha (nunca em URLs ou datas)
+    final match = RegExp(r'(?:^|\s)(/[^\s]*)$').firstMatch(textBeforeCursor);
+    if (match != null) {
+      final slashGroup = match.group(1)!;
+      final slashStart = match.end - slashGroup.length;
+      final query = slashGroup.substring(1);
+      setState(() {
+        _quickReplyQuery = query;
+        _quickReplyMatchStart = slashStart;
+        _quickReplyMatchEnd = selection.baseOffset;
+        _showQuickReplyPicker = true;
+        if (_showMentionPicker) _showMentionPicker = false;
+      });
+      return;
+    }
+
+    if (_showQuickReplyPicker) {
+      setState(() => _showQuickReplyPicker = false);
+    }
+  }
+
+  void _insertQuickReply(CannedResponse item) {
+    HapticFeedback.selectionClick();
+    final resolved = item.resolveContent(
+      contactName: widget.conversation.contact.name,
+      agentName: _currentUserName,
+    );
+    final text = _messageController.text;
+    final start = _quickReplyMatchStart.clamp(0, text.length);
+    final end = _quickReplyMatchEnd.clamp(start, text.length);
+    final newText = text.replaceRange(start, end, resolved);
+    _messageController.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: start + resolved.length),
+    );
+    setState(() => _showQuickReplyPicker = false);
+    _messageFocusNode.requestFocus();
+  }
+
+  Future<void> _openManageQuickReplies() async {
+    setState(() => _showQuickReplyPicker = false);
+    final updated = await ManageCannedResponsesSheet.show(
+      context,
+      accountId: widget.conversation.accountId,
+    );
+    if (updated != null && mounted) {
+      setState(() => _cannedResponses = updated);
+    } else {
+      _loadCannedResponses();
+    }
+  }
+
+  Future<void> _saveMessageAsQuickReply(Message msg) async {
+    final cleanedContent = msg.content
+        .replaceAllMapped(
+          RegExp(r'\[@?([^\]]+)\]\(mention://[^\)]+\)'),
+          (m) => '@${m.group(1)}',
+        )
+        .trim();
+    if (cleanedContent.isEmpty) return;
+
+    HapticFeedback.lightImpact();
+    setState(() => _selectedMessageIds.clear());
+
+    final saved = await SaveCannedResponseSheet.show(
+      context,
+      accountId: widget.conversation.accountId,
+      initialContent: cleanedContent,
+      existingItems: _cannedResponses,
+    );
+
+    if (saved != null && mounted) {
+      setState(() {
+        _cannedResponses.removeWhere((e) => e.id == saved.id);
+        _cannedResponses.insert(0, saved);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Mensagem salva nas respostas rápidas como "/${saved.shortCode}"!'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    }
   }
 
   Future<void> _loadInboxAgents() async {
@@ -467,7 +619,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   @override
   void dispose() {
     NotificationService.setActiveConversation(null);
-    _messageController.removeListener(_checkMentionTrigger);
+    _messageController.removeListener(_onComposerTextChanged);
     _pollingTimer?.cancel();
     _recordingTimer?.cancel();
     _audioRecorder.dispose();
@@ -480,10 +632,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _loadCurrentUser() async {
     final uid = await StorageService.getUserId();
+    final uname = await StorageService.getUserName();
     final avatar = await StorageService.getUserAvatar();
     if (mounted) {
       setState(() {
         _currentUserId = uid;
+        _currentUserName = uname;
         _currentUserAvatar = avatar;
       });
     }
@@ -2181,6 +2335,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   if (_showMentionPicker)
                     _buildAgentMentionPicker(),
 
+                  // Autocomplete de Mensagens Rápidas (/)
+                  if (_showQuickReplyPicker && !_isRecordingAudio)
+                    _buildQuickReplyPicker(),
+
                   // Barra de Gravação de Voz ativa dentro da ilha Liquid Glass
                   if (_isRecordingAudio)
                     Container(
@@ -3201,6 +3359,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   _openForwardDialogWithContent(combined);
                 },
               ),
+              if (isSingle && firstMsg != null && firstMsg.isOutgoing && firstMsg.content.trim().isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.bolt_rounded, color: Color(0xFF93C5FD), size: 20),
+                  tooltip: 'Salvar como Mensagem Rápida',
+                  onPressed: () => _saveMessageAsQuickReply(firstMsg),
+                ),
               if (isSingle && firstMsg != null && firstMsg.isOutgoing)
                 IconButton(
                   icon: const Icon(Icons.edit_rounded, color: Colors.white, size: 19),
@@ -3782,6 +3946,161 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildQuickReplyPicker() {
+    final filtered = _filteredQuickReplies();
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 220),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0F172A),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withOpacity(0.14), width: 0.8),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 8, 6),
+            child: Row(
+              children: [
+                const Icon(Icons.bolt_rounded, size: 15, color: Color(0xFF93C5FD)),
+                const SizedBox(width: 5),
+                Text(
+                  'Mensagens Rápidas (${filtered.length})',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: _openManageQuickReplies,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    child: Text(
+                      'Gerenciar',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF93C5FD).withOpacity(0.95),
+                      ),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => setState(() => _showQuickReplyPicker = false),
+                  borderRadius: BorderRadius.circular(12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.close_rounded, size: 15, color: Colors.white60),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: Colors.white.withOpacity(0.10)),
+          if (filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _quickReplyQuery.isEmpty
+                          ? 'Nenhuma mensagem rápida cadastrada ainda.'
+                          : 'Nenhum atalho para "/$_quickReplyQuery".',
+                      style: TextStyle(color: Colors.white.withOpacity(0.68), fontSize: 12),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final suggested = _quickReplyQuery.trim();
+                      setState(() => _showQuickReplyPicker = false);
+                      final saved = await SaveCannedResponseSheet.show(
+                        context,
+                        accountId: widget.conversation.accountId,
+                        initialShortCode: suggested,
+                        existingItems: _cannedResponses,
+                      );
+                      if (saved != null && mounted) {
+                        setState(() {
+                          _cannedResponses.removeWhere((e) => e.id == saved.id);
+                          _cannedResponses.insert(0, saved);
+                        });
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFF255784),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 14),
+                    label: const Text('Criar', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.08)),
+                itemBuilder: (_, idx) {
+                  final item = filtered[idx];
+                  return InkWell(
+                    onTap: () => _insertQuickReply(item),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                              ),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              '/${item.shortCode}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              item.content,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.86),
+                                fontSize: 12.2,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ),
     );
   }

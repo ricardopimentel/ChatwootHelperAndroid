@@ -17,6 +17,8 @@ class Conversation {
   final List<String>? messageContents;
   final String? searchMatchSnippet;
   final String? searchMatchType; // 'contact' ou 'message'
+  final int? searchMatchMessageId;
+  final bool isApiSearchMatch;
 
   Conversation({
     required this.id,
@@ -35,6 +37,8 @@ class Conversation {
     this.messageContents,
     this.searchMatchSnippet,
     this.searchMatchType,
+    this.searchMatchMessageId,
+    this.isApiSearchMatch = false,
   });
 
   bool get isResolved => status == 'resolved';
@@ -51,6 +55,8 @@ class Conversation {
     List<String>? messageContents,
     String? searchMatchSnippet,
     String? searchMatchType,
+    int? searchMatchMessageId,
+    bool? isApiSearchMatch,
   }) {
     return Conversation(
       id: id,
@@ -69,6 +75,8 @@ class Conversation {
       messageContents: messageContents ?? this.messageContents,
       searchMatchSnippet: searchMatchSnippet ?? this.searchMatchSnippet,
       searchMatchType: searchMatchType ?? this.searchMatchType,
+      searchMatchMessageId: searchMatchMessageId ?? this.searchMatchMessageId,
+      isApiSearchMatch: isApiSearchMatch ?? this.isApiSearchMatch,
     );
   }
 
