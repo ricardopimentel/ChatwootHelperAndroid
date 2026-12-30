@@ -4,8 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:image/image.dart' as img;
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
@@ -14,7 +14,10 @@ import '../../core/network/api_client.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/audio_feedback_service.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../services/chatwoot_service.dart';
+import '../../services/gemini_service.dart';
+import '../../widgets/auto_hide_scroll_header.dart';
 import '../../widgets/frosted_modal_shell.dart';
 import '../setup_screen.dart';
 
@@ -58,16 +61,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _countryCodeController = TextEditingController(text: '+55');
   bool _autoCompress = true;
 
+  final _scrollController = ScrollController();
+  final _headerController = ScrollHeaderVisibilityController();
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onListScroll);
     _loadAllSettings();
+  }
+
+  void _onListScroll() {
+    _headerController.handleScroll(_scrollController);
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onListScroll);
+    _scrollController.dispose();
+    _headerController.dispose();
     _geminiKeyController.dispose();
     _countryCodeController.dispose();
     super.dispose();
@@ -399,18 +412,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: Colors.white.withOpacity(!tempFilterEnabled ? 0.28 : 0.14),
                     ),
                   ),
-                  child: SwitchListTile(
-                    title: const Text(
-                      'Receber de todas as caixas',
-                      style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Desative para escolher caixas específicas abaixo',
-                      style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11),
-                    ),
+                  child: AppLiquidGlass.switchTile(
+                    title: 'Receber de todas as caixas',
+                    subtitle: 'Desative para escolher caixas específicas abaixo',
+                    titleBold: true,
                     value: !tempFilterEnabled,
-                    activeColor: const Color(0xFF3A75A4),
-                    activeTrackColor: const Color(0xFF255784),
                     onChanged: (allVal) {
                       setModalState(() => tempFilterEnabled = !allVal);
                     },
@@ -497,19 +503,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 color: Colors.white.withOpacity(checked && tempFilterEnabled ? 0.24 : 0.12),
                               ),
                             ),
-                            child: CheckboxListTile(
-                              dense: true,
-                              value: checked,
-                              activeColor: const Color(0xFF3A75A4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              title: Text(
-                                name,
-                                style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: channel.isNotEmpty
-                                  ? Text(channel, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5))
-                                  : null,
-                              onChanged: (val) {
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                final nextVal = !checked;
                                 setModalState(() {
                                   if (!tempFilterEnabled) {
                                     tempFilterEnabled = true;
@@ -517,7 +514,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       ..clear()
                                       ..add(id);
                                   } else {
-                                    if (val == true) {
+                                    if (nextVal) {
                                       tempSelected.add(id);
                                     } else {
                                       tempSelected.remove(id);
@@ -525,6 +522,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   }
                                 });
                               },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            name,
+                                            style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                          ),
+                                          if (channel.isNotEmpty)
+                                            Text(channel, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5)),
+                                        ],
+                                      ),
+                                    ),
+                                    AppLiquidGlass.checkbox(
+                                      value: checked,
+                                      onChanged: (val) {
+                                        setModalState(() {
+                                          if (!tempFilterEnabled) {
+                                            tempFilterEnabled = true;
+                                            tempSelected
+                                              ..clear()
+                                              ..add(id);
+                                          } else {
+                                            if (val) {
+                                              tempSelected.add(id);
+                                            } else {
+                                              tempSelected.remove(id);
+                                            }
+                                          }
+                                        });
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         );
@@ -794,9 +830,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     setState(() => _isTestingGemini = true);
     try {
-      final model = GenerativeModel(model: 'gemini-1.5-flash', apiKey: key);
-      final response = await model.generateContent([Content.text('Diga ok')]);
-      if (response.text != null && response.text!.isNotEmpty) {
+      final result = await GeminiService.testApiKey(key);
+      if (!mounted) return;
+      if (result.isSuccess) {
         await StorageService.saveGeminiKey(key);
         if (!mounted) return;
         setState(() {
@@ -807,7 +843,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SnackBar(content: Text('Gemini IA configurado com sucesso!'), backgroundColor: Color(0xFF10B981)),
         );
       } else {
-        throw Exception('Sem resposta');
+        final errText = result.error ?? 'Erro ao validar a chave. Verifique se está correta.';
+        setState(() {
+          _isTestingGemini = false;
+          _geminiStatus = errText;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(errText), backgroundColor: AppColors.danger),
+        );
       }
     } catch (e) {
       if (!mounted) return;
@@ -1045,13 +1088,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
-        backgroundColor: Color(0xFF070C18),
-        body: Center(child: CircularProgressIndicator(color: Colors.white)),
+        backgroundColor: Color(0xFF000000),
+        body: Center(child: CircularProgressIndicator(color: Color(0xFF6BA5D4))),
       );
     }
 
-    final initials = (_userName != null && _userName!.isNotEmpty)
-        ? _userName!.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join().toUpperCase()
+    final initials = (_userName != null && _userName!.trim().isNotEmpty)
+        ? _userName!
+            .trim()
+            .split(RegExp(r'\s+'))
+            .where((e) => e.isNotEmpty)
+            .take(2)
+            .map((e) => e.characters.first)
+            .join()
+            .toUpperCase()
         : 'A';
 
     final topPadding = MediaQuery.of(context).padding.top;
@@ -1060,11 +1110,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          // 1. O corpo rola por trás do cabeçalho translúcido
+          // 1. O corpo rola suavemente atrás do ScrollEdge superior
           ListView(
-            padding: EdgeInsets.fromLTRB(14, topPadding + 80, 14, 120),
+            controller: _scrollController,
+            padding: EdgeInsets.fromLTRB(16, topPadding + 68, 16, 120),
             children: [
-              // 1. Card de Perfil & Instância Conectada estilo iOS Liquid Glass
+              // 1. Card de Perfil & Instância Conectada estilo iOS 26
               _buildFrostedCard(
                 padding: const EdgeInsets.all(14),
             child: Column(
@@ -1078,26 +1129,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         clipBehavior: Clip.none,
                         children: [
                           Container(
-                            width: 52,
-                            height: 52,
+                            width: 54,
+                            height: 54,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: LinearGradient(
+                              gradient: const LinearGradient(
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
-                                colors: [
-                                  Colors.white.withOpacity(0.24),
-                                  const Color(0xFF0F172A).withOpacity(0.48),
-                                ],
+                                colors: [Color(0xFF255784), Color(0xFF3A75A4)],
                               ),
-                              border: Border.all(color: Colors.white.withOpacity(0.35), width: 1.2),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.20),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
+                              border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.9),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: _isUpdatingAvatar
@@ -1112,23 +1153,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ? CachedNetworkImage(
                                         imageUrl: _userAvatar!,
                                         fit: BoxFit.cover,
+                                        memCacheWidth: 160,
+                                        memCacheHeight: 160,
+                                        fadeInDuration: Duration.zero,
+                                        fadeOutDuration: Duration.zero,
                                         placeholder: (_, __) => Center(
                                           child: Text(
                                             initials,
-                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17),
                                           ),
                                         ),
                                         errorWidget: (_, __, ___) => Center(
                                           child: Text(
                                             initials,
-                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17),
                                           ),
                                         ),
                                       )
                                     : Center(
                                         child: Text(
                                           initials,
-                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17),
                                         ),
                                       ),
                           ),
@@ -1141,7 +1186,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               decoration: BoxDecoration(
                                 color: const Color(0xFF255784),
                                 shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white.withOpacity(0.85), width: 1.2),
+                                border: Border.all(color: const Color(0xFF14171F), width: 1.6),
                               ),
                               child: const Icon(Icons.camera_alt_rounded, size: 11, color: Colors.white),
                             ),
@@ -1233,17 +1278,104 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
+          // 1b. Seção: Aparência e Tema (Liquid Glass vs Frosted Glass)
+          _buildSectionHeader('APARÊNCIA E TEMA', Icons.palette_outlined),
+          _buildFrostedCard(
+            padding: const EdgeInsets.all(14),
+            child: ValueListenableBuilder<bool>(
+              valueListenable: AppLiquidGlass.refractionEnabled,
+              builder: (context, isLiquidGlass, _) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Estilo Visual do Vidro',
+                                style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Escolha entre refração cristalina ou vidro fosco leve',
+                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF255784).withOpacity(0.42),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF6BA5D4).withOpacity(0.45), width: 0.8),
+                          ),
+                          child: Text(
+                            isLiquidGlass ? 'Liquid Glass' : 'Frosted Glass',
+                            style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ExpressiveButtonGroup(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _buildThemeOptionButton(
+                              groupIndex: 0,
+                              icon: Icons.water_drop_rounded,
+                              title: 'Liquid Glass',
+                              subtitle: 'Refração iOS 26',
+                              isSelected: isLiquidGlass,
+                              onTap: () {
+                                if (!isLiquidGlass) {
+                                  HapticFeedback.selectionClick();
+                                  AppLiquidGlass.setRefractionEnabled(true);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _buildThemeOptionButton(
+                              groupIndex: 1,
+                              icon: Icons.blur_on_rounded,
+                              title: 'Frosted Glass',
+                              subtitle: 'Vidro fosco leve',
+                              isSelected: !isLiquidGlass,
+                              onTap: () {
+                                if (isLiquidGlass) {
+                                  HapticFeedback.selectionClick();
+                                  AppLiquidGlass.setRefractionEnabled(false);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+
           // 2. Seção: Notificações
           _buildSectionHeader('NOTIFICAÇÕES DO SISTEMA', Icons.notifications_rounded),
           _buildFrostedCard(
             child: Column(
               children: [
-                SwitchListTile(
-                  title: const Text('Ativar Notificações', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Receba alertas de novas mensagens no Android', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                AppLiquidGlass.switchTile(
+                  title: 'Ativar Notificações',
+                  subtitle: 'Receba alertas de novas mensagens no Android',
+                  titleBold: true,
                   value: _notifEnabled,
-                  activeColor: const Color(0xFF3A75A4),
-activeTrackColor: const Color(0xFF255784),
                   onChanged: (val) async {
                     setState(() => _notifEnabled = val);
                     await NotificationService.setEnabled(val);
@@ -1287,12 +1419,10 @@ activeTrackColor: const Color(0xFF255784),
                         ),
                 ),
                 Divider(color: Colors.white.withOpacity(0.10), height: 1),
-                SwitchListTile(
-                  title: const Text('Som de Alerta e Efeitos', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                  subtitle: const Text('Toque exclusivo do Chatwoot e sons de envio/recebimento no chat', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                AppLiquidGlass.switchTile(
+                  title: 'Som de Alerta e Efeitos',
+                  subtitle: 'Toque exclusivo do Chatwoot e sons de envio/recebimento no chat',
                   value: _notifSound,
-                  activeColor: const Color(0xFF3A75A4),
-activeTrackColor: const Color(0xFF255784),
                   onChanged: _notifEnabled
                       ? (val) async {
                           setState(() => _notifSound = val);
@@ -1302,12 +1432,10 @@ activeTrackColor: const Color(0xFF255784),
                       : null,
                 ),
                 Divider(color: Colors.white.withOpacity(0.10), height: 1),
-                SwitchListTile(
-                  title: const Text('Vibração', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                  subtitle: const Text('Vibrar o aparelho na chegada de atendimento', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                AppLiquidGlass.switchTile(
+                  title: 'Vibração',
+                  subtitle: 'Vibrar o aparelho na chegada de atendimento',
                   value: _notifVibrate,
-                  activeColor: const Color(0xFF3A75A4),
-activeTrackColor: const Color(0xFF255784),
                   onChanged: _notifEnabled
                       ? (val) async {
                           setState(() => _notifVibrate = val);
@@ -1316,12 +1444,10 @@ activeTrackColor: const Color(0xFF255784),
                       : null,
                 ),
                 Divider(color: Colors.white.withOpacity(0.10), height: 1),
-                SwitchListTile(
-                  title: const Text('Apenas Menções (@)', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                  subtitle: const Text('Notificar apenas quando outro agente me marcar', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                AppLiquidGlass.switchTile(
+                  title: 'Apenas Menções (@)',
+                  subtitle: 'Notificar apenas quando outro agente me marcar',
                   value: _notifOnlyMentions,
-                  activeColor: const Color(0xFF3A75A4),
-activeTrackColor: const Color(0xFF255784),
                   onChanged: _notifEnabled
                       ? (val) async {
                           setState(() => _notifOnlyMentions = val);
@@ -1522,13 +1648,12 @@ activeTrackColor: const Color(0xFF255784),
                     ElevatedButton(
                       onPressed: _isTestingGemini ? null : _testAndSaveGeminiKey,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white.withOpacity(0.18),
+                        backgroundColor: const Color(0xFF255784),
                         foregroundColor: Colors.white,
                         elevation: 0,
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(color: Colors.white.withOpacity(0.35), width: 1.0),
                         ),
                       ),
                       child: _isTestingGemini
@@ -1583,12 +1708,10 @@ activeTrackColor: const Color(0xFF255784),
                   ),
                 ),
                 Divider(color: Colors.white.withOpacity(0.10), height: 1),
-                SwitchListTile(
-                  title: const Text('Compactação Automática de Mídia', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                  subtitle: const Text('Reduz o tamanho de fotos (JPEG 78%) e vídeos (MP4) para envio rápido', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                AppLiquidGlass.switchTile(
+                  title: 'Compactação Automática de Mídia',
+                  subtitle: 'Reduz o tamanho de fotos (JPEG 78%) e vídeos (MP4) para envio rápido',
                   value: _autoCompress,
-                  activeColor: const Color(0xFF3A75A4),
-activeTrackColor: const Color(0xFF255784),
                   onChanged: (val) async {
                     setState(() => _autoCompress = val);
                     await StorageService.setAutoCompress(val);
@@ -1687,22 +1810,26 @@ activeTrackColor: const Color(0xFF255784),
           ),
           const SizedBox(height: 24),
 
-          // 7. Botão Desconectar (Logout)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          // 7. Botão Desconectar (Logout) estilo iOS 26
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFFEF4444).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.35), width: 0.8),
+            ),
+            child: SizedBox(
+              width: double.infinity,
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.logout_rounded, size: 18),
-                label: const Text('Desconectar desta Instância'),
+                label: const Text('Desconectar desta Instância', style: TextStyle(fontWeight: FontWeight.w600)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFEF4444).withOpacity(0.15),
-                  foregroundColor: const Color(0xFFEF4444),
+                  backgroundColor: Colors.transparent,
+                  foregroundColor: const Color(0xFFF87171),
+                  shadowColor: Colors.transparent,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: const Color(0xFFEF4444).withOpacity(0.40), width: 1.0),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
                 onPressed: _handleLogout,
@@ -1713,42 +1840,38 @@ activeTrackColor: const Color(0xFF255784),
         ],
       ),
 
-      // 2. Cabeçalho Glassmorphic Translúcido Flutuante idêntico à tela de Conversas
+      // 2a. Fundo OLED superior fixo (mantém o título sempre legível)
       Positioned(
         top: 0,
         left: 0,
         right: 0,
-        child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
-              padding: EdgeInsets.only(top: topPadding + 8, bottom: 12),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withOpacity(0.14),
-                    Colors.white.withOpacity(0.04),
-                  ],
+        child: PinnedHeaderTopFade(
+          expandedHeight: topPadding + 78,
+          collapsedHeight: topPadding + 78,
+        ),
+      ),
+
+      // 2b. Cabeçalho iOS 26 FIXO
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: Padding(
+          padding: EdgeInsets.only(top: topPadding + 6, bottom: 10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _headerController.isScrolled,
+              builder: (_, isScrolled, __) => AnimatedDefaultTextStyle(
+                duration: ExpressiveSprings.fastSpatialDuration,
+                curve: ExpressiveSprings.fastSpatial,
+                style: TextStyle(
+                  fontSize: isScrolled ? 21.0 : 28.0,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: isScrolled ? -0.3 : -0.7,
+                  color: Colors.white,
                 ),
-                border: Border(
-                  bottom: BorderSide(color: Colors.white.withOpacity(0.18), width: 0.8),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.18),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Text(
-                  'Ajustes',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
-                ),
+                child: const Text('Ajustes'),
               ),
             ),
           ),
@@ -1759,35 +1882,110 @@ activeTrackColor: const Color(0xFF255784),
 );
   }
 
-  Widget _buildFrostedCard({required Widget child, EdgeInsetsGeometry? padding}) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.18),
-                const Color(0xFF0F172A).withOpacity(0.48),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.20),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
+  Widget _buildThemeOptionButton({
+    required int groupIndex,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return ExpressiveGroupItem(
+      index: groupIndex,
+      pushDistance: 6.0,
+      pressedScaleX: 1.04,
+      pressedScaleY: 0.95,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: ExpressiveSprings.defaultEffectsDuration,
+        curve: ExpressiveSprings.defaultEffects,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          gradient: isSelected
+              ? const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                )
+              : null,
+          color: isSelected ? null : Colors.white.withOpacity(0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? Colors.white.withOpacity(0.32) : Colors.white.withOpacity(0.12),
+            width: isSelected ? 1.0 : 0.8,
           ),
-          child: child,
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF255784).withOpacity(0.38),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: isSelected ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                icon,
+                size: 17,
+                color: isSelected ? Colors.white : Colors.white.withOpacity(0.70),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                      color: isSelected ? Colors.white : Colors.white.withOpacity(0.82),
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: isSelected ? Colors.white.withOpacity(0.82) : Colors.white.withOpacity(0.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _buildFrostedCard({required Widget child, EdgeInsetsGeometry? padding}) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF14171F),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.08),
+          width: 0.8,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: padding != null ? Padding(padding: padding, child: child) : child,
     );
   }
 
@@ -1796,14 +1994,14 @@ activeTrackColor: const Color(0xFF255784),
       padding: const EdgeInsets.only(left: 6, bottom: 8, top: 4),
       child: Row(
         children: [
-          Icon(icon, size: 13, color: Colors.white.withOpacity(0.60)),
+          Icon(icon, size: 13, color: Colors.white.withOpacity(0.48)),
           const SizedBox(width: 6),
           Text(
             title,
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Colors.white.withOpacity(0.55),
+              fontWeight: FontWeight.w600,
+              color: Colors.white.withOpacity(0.45),
               letterSpacing: 0.6,
             ),
           ),

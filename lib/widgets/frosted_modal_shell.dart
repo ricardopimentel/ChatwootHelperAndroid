@@ -1,6 +1,6 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../core/motion/expressive_motion.dart';
+import '../core/theme/app_liquid_glass.dart';
 
 /// Moldura oficial de modais do Chatwoot Helper (Vidro Fosco Uniforme):
 /// - Topo acinzentado fosco uniforme (`white 14%`) com alça de deslizamento e ícone com preenchimento translúcido
@@ -42,37 +42,26 @@ class FrostedModalShell extends StatelessWidget {
     final screenHeight = MediaQuery.of(context).size.height;
     final dragScope = ExpressiveSheetDragScope.maybeOf(context);
 
-    final bodyContainer = Container(
-      width: double.infinity,
-      color: Colors.white.withOpacity(0.105),
-      child: footer == null
-          ? SafeArea(top: false, child: body)
-          : body,
+    final bodyContainer = RepaintBoundary(
+      child: Container(
+        width: double.infinity,
+        color: Colors.white.withOpacity(0.105),
+        child: footer == null
+            ? SafeArea(top: false, child: body)
+            : body,
+      ),
     );
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            height: height,
-            constraints: height == null
-                ? BoxConstraints(maxHeight: maxHeight ?? screenHeight * 0.86)
-                : null,
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.25),
-                  blurRadius: 24,
-                  offset: const Offset(0, -4),
-                ),
-              ],
-            ),
-            child: Column(
+      child: AppLiquidGlass.modal(
+        cornerRadius: 28,
+        child: Container(
+          height: height,
+          constraints: height == null
+              ? BoxConstraints(maxHeight: maxHeight ?? screenHeight * 0.86)
+              : null,
+          child: Column(
               mainAxisSize: (height != null || expandBody) ? MainAxisSize.max : MainAxisSize.min,
               children: [
                 // Parte superior: vidro acinzentado fosco uniforme (arrastável com retorno elástico)
@@ -187,7 +176,6 @@ class FrostedModalShell extends StatelessWidget {
             ),
           ),
         ),
-      ),
     );
   }
 }

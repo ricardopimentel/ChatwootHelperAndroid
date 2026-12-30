@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/motion/expressive_motion.dart';
 import '../core/storage/conversations_cache_service.dart';
+import '../core/theme/app_liquid_glass.dart';
 import '../core/storage/storage_service.dart';
 import '../models/conversation.dart';
 import '../services/chatwoot_service.dart';
@@ -523,20 +524,11 @@ class _ForwardMessageModalState extends State<ForwardMessageModal> {
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.80,
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, -4)),
-              ],
-            ),
-            child: Column(
+      child: AppLiquidGlass.modal(
+        cornerRadius: 28,
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.80,
+          child: Column(
               children: [
                 // Parte superior: vidro acinzentado fosco uniforme (sem degradê para escuro)
                 Container(
@@ -983,7 +975,6 @@ class _ForwardMessageModalState extends State<ForwardMessageModal> {
             ),
           ),
         ),
-      ),
     );
   }
 }

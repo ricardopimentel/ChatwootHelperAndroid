@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import '../core/motion/expressive_motion.dart';
+import '../core/theme/app_liquid_glass.dart';
 
 class VideoPlayerWidget extends StatefulWidget {
   final String videoUrl;
@@ -308,98 +309,71 @@ class _VideoViewerDialogState extends State<VideoViewerDialog> {
 
               // Controles Sobrepostos
               if (_showControls) ...[
-                // Top Bar estilo Vidro Líquido
+                // Top Bar Liquid Glass Cristalino iOS 26
                 Positioned(
                   top: 10,
                   left: 12,
                   right: 12,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Colors.white.withOpacity(0.18),
-                              const Color(0xFF0F172A).withOpacity(0.48),
-                            ],
+                  child: AppLiquidGlass.pill(
+                    cornerRadius: 24,
+                    blur: 1.8,
+                    color: const Color(0x1E0F172A),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                            onPressed: () => Navigator.pop(context),
+                            tooltip: 'Voltar',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
                           ),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: Colors.white.withOpacity(0.24)),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 16, offset: const Offset(0, 4)),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-                              onPressed: () => Navigator.pop(context),
-                              tooltip: 'Voltar',
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              widget.title,
+                              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
+                          ),
+                          // Botão de Velocidade (1x, 1.5x, 2x)
+                          GestureDetector(
+                            onTap: _cyclePlaybackRate,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.white.withOpacity(0.24)),
+                              ),
                               child: Text(
-                                widget.title,
-                                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                _playbackRate == 1.0 ? '1x' : (_playbackRate == 1.5 ? '1.5x' : '2x'),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
                               ),
                             ),
-                            // Botão de Velocidade (1x, 1.5x, 2x)
-                            GestureDetector(
-                              onTap: _cyclePlaybackRate,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.12),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: Colors.white.withOpacity(0.24)),
-                                ),
-                                child: Text(
-                                  _playbackRate == 1.0 ? '1x' : (_playbackRate == 1.5 ? '1.5x' : '2x'),
-                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
 
-                // Botão Central de Play / Pause estilo Vidro Líquido
+                // Botão Central de Play / Pause Liquid Glass Cristalino
                 if (_isInitialized)
                   GestureDetector(
                     onTap: _togglePlayPause,
-                    child: ClipOval(
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                        child: Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Colors.white.withOpacity(0.22),
-                                const Color(0xFF0F172A).withOpacity(0.48),
-                              ],
-                            ),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white.withOpacity(0.30), width: 1.2),
-                            boxShadow: [
-                              BoxShadow(color: Colors.black.withOpacity(0.30), blurRadius: 16, offset: const Offset(0, 4)),
-                            ],
-                          ),
+                    child: SizedBox(
+                      width: 64,
+                      height: 64,
+                      child: AppLiquidGlass.pill(
+                        cornerRadius: 32,
+                        blur: 1.6,
+                        refractionIndex: 1.38,
+                        interactiveTouch: true,
+                        color: const Color(0x1EFFFFFF),
+                        child: Center(
                           child: Icon(
                             isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                             color: Colors.white,
@@ -410,72 +384,56 @@ class _VideoViewerDialogState extends State<VideoViewerDialog> {
                     ),
                   ),
 
-                // Bottom Control Bar (Scrubber e Tempos) estilo Vidro Líquido
+                // Bottom Control Bar (Scrubber e Tempos) Liquid Glass Cristalino
                 if (_isInitialized)
                   Positioned(
                     bottom: 14,
                     left: 12,
                     right: 12,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Colors.white.withOpacity(0.18),
-                                const Color(0xFF0F172A).withOpacity(0.48),
+                    child: AppLiquidGlass.pill(
+                      cornerRadius: 20,
+                      blur: 1.8,
+                      color: const Color(0x1E0F172A),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SliderTheme(
+                              data: SliderThemeData(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                                activeTrackColor: const Color(0xFF3A75A4),
+                                inactiveTrackColor: Colors.white.withOpacity(0.2),
+                                thumbColor: const Color(0xFF3A75A4),
+                              ),
+                              child: Slider(
+                                value: duration.inMilliseconds > 0
+                                    ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+                                    : 0.0,
+                                onChanged: (val) {
+                                  if (duration.inMilliseconds > 0) {
+                                    final targetMs = (val * duration.inMilliseconds).round();
+                                    _controller.seekTo(Duration(milliseconds: targetMs));
+                                  }
+                                },
+                              ),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _formatDuration(position),
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1), fontWeight: FontWeight.w500),
+                                ),
+                                Text(
+                                  _formatDuration(duration),
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1), fontWeight: FontWeight.w500),
+                                ),
                               ],
                             ),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: Colors.white.withOpacity(0.24)),
-                            boxShadow: [
-                              BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 16, offset: const Offset(0, 4)),
-                            ],
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SliderTheme(
-                                data: SliderThemeData(
-                                  trackHeight: 3,
-                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                                  activeTrackColor: const Color(0xFF38BDF8),
-                                  inactiveTrackColor: Colors.white.withOpacity(0.2),
-                                  thumbColor: const Color(0xFF38BDF8),
-                                ),
-                                child: Slider(
-                                  value: duration.inMilliseconds > 0
-                                      ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
-                                      : 0.0,
-                                  onChanged: (val) {
-                                    if (duration.inMilliseconds > 0) {
-                                      final targetMs = (val * duration.inMilliseconds).round();
-                                      _controller.seekTo(Duration(milliseconds: targetMs));
-                                    }
-                                  },
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _formatDuration(position),
-                                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
-                                  ),
-                                  Text(
-                                    _formatDuration(duration),
-                                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
                     ),

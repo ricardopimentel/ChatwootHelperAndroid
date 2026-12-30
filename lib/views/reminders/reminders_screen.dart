@@ -2,16 +2,21 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/motion/expressive_motion.dart';
+import '../../core/services/home_search_bridge.dart';
 import '../../core/services/mass_sender_bridge.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../models/contact.dart';
 import '../../models/conversation.dart';
 import '../../models/reminder.dart';
 import '../../services/chatwoot_service.dart';
 import '../../services/reminder_service.dart';
+import '../../widgets/auto_hide_scroll_header.dart';
 import '../../widgets/frosted_modal_shell.dart';
+import '../../widgets/liquid_segmented_control.dart';
 import '../../widgets/reminder_editor_sheet.dart';
 import '../chats/chat_detail_screen.dart';
 
@@ -25,6 +30,8 @@ class RemindersScreen extends StatefulWidget {
 class _RemindersScreenState extends State<RemindersScreen> {
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  final _scrollController = ScrollController();
+  final _headerController = ScrollHeaderVisibilityController();
   bool _isSearchVisible = false;
   bool _isSyncing = false;
   int? _currentUserId;
@@ -38,7 +45,18 @@ class _RemindersScreenState extends State<RemindersScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onListScroll);
+    HomeSearchBridge.remindersToggleTick.addListener(_onExternalSearchToggle);
     _init();
+  }
+
+  void _onListScroll() {
+    _headerController.handleScroll(_scrollController, forceVisible: _isSearchVisible);
+  }
+
+  void _onExternalSearchToggle() {
+    if (!mounted) return;
+    _toggleSearchVisibility();
   }
 
   Future<void> _init() async {
@@ -57,6 +75,10 @@ class _RemindersScreenState extends State<RemindersScreen> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onListScroll);
+    _scrollController.dispose();
+    _headerController.dispose();
+    HomeSearchBridge.remindersToggleTick.removeListener(_onExternalSearchToggle);
     _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
@@ -66,7 +88,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
     HapticFeedback.lightImpact();
     setState(() {
       _isSearchVisible = !_isSearchVisible;
+      HomeSearchBridge.remindersSearchOpen.value = _isSearchVisible;
       if (_isSearchVisible) {
+        _headerController.show();
         Future.delayed(const Duration(milliseconds: 150), () {
           if (mounted) _searchFocusNode.requestFocus();
         });
@@ -330,7 +354,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
   @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
-    final headerHeight = topPadding + (_isSearchVisible ? 156.0 : 106.0);
+    final bool hasContactChip = _filterByContactId != null;
+    final headerHeight = topPadding +
+        106.0 +
+        (_isSearchVisible ? 48.0 : 0.0) +
+        (hasContactChip ? 34.0 : 0.0);
 
     return ValueListenableBuilder<List<Reminder>>(
       valueListenable: ReminderService.remindersNotifier,
@@ -343,24 +371,26 @@ class _RemindersScreenState extends State<RemindersScreen> {
           backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              // 1. Lista de Lembretes com Pull-to-Refresh
-              RefreshIndicator(
-                color: Colors.white,
-                backgroundColor: const Color(0xFF0F172A),
-                edgeOffset: headerHeight + 8,
+              // 1. Lista Fluida de Lembretes isolada em RepaintBoundary para 120 FPS
+              RepaintBoundary(
+                child: RefreshIndicator(
+                color: const Color(0xFF6BA5D4),
+                backgroundColor: const Color(0xFF141821),
+                edgeOffset: headerHeight + 4,
                 onRefresh: _syncFromChatwoot,
                 child: filtered.isEmpty
                     ? ListView(
-                        padding: EdgeInsets.fromLTRB(20, headerHeight + 48, 20, 120),
+                        controller: _scrollController,
+                        padding: EdgeInsets.fromLTRB(24, headerHeight + 48, 24, 120),
                         children: [
-                          Icon(Icons.alarm_off_rounded, size: 52, color: Colors.white.withOpacity(0.25)),
+                          Icon(Icons.alarm_off_rounded, size: 52, color: Colors.white.withOpacity(0.22)),
                           const SizedBox(height: 12),
                           Text(
                             allReminders.isEmpty
                                 ? 'Nenhum lembrete sincronizado.'
                                 : 'Nenhum lembrete encontrado com estes filtros.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white70),
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white70),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -368,241 +398,258 @@ class _RemindersScreenState extends State<RemindersScreen> {
                                 ? 'Toque no botão + ou no sino dentro de uma conversa para vincular um lembrete ao contato.'
                                 : 'Tente limpar a busca ou alterar as labels selecionadas.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                            style: TextStyle(fontSize: 12.5, color: Colors.white.withOpacity(0.45)),
                           ),
                         ],
                       )
                     : ListView.builder(
-                        padding: EdgeInsets.fromLTRB(14, headerHeight + 16, 14, 130),
+                        controller: _scrollController,
+                        padding: EdgeInsets.fromLTRB(0, headerHeight + 4, 0, 120),
                         itemCount: filtered.length + 1,
                         itemBuilder: (context, index) {
                           if (index == 0) {
                             return _buildBatchActionBar(filtered, uniqueContactCount);
                           }
                           final item = filtered[index - 1];
-                          return _buildReminderCard(item);
+                          return _buildReminderCard(
+                            item,
+                            showDivider: index < filtered.length,
+                          );
                         },
                       ),
+                ),
               ),
 
-              // 2. Cabeçalho Glassmorphic Translúcido Flutuante (idêntico à tela de Conversas)
+              // 2a. Fundo OLED superior fixo (encolhe suavemente junto com a pílula de filtros)
               Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
-                child: ClipRect(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: Container(
-                      padding: EdgeInsets.only(top: topPadding + 8, bottom: 8),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.white.withOpacity(0.14),
-                            Colors.white.withOpacity(0.04),
-                          ],
-                        ),
-                        border: Border(
-                          bottom: BorderSide(color: Colors.white.withOpacity(0.18), width: 0.8),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.18),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Linha do Título + Ações (Busca, Labels, Sync)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                            child: Row(
-                              children: [
-                                const Text(
-                                  'Lembretes',
-                                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
+                child: PinnedHeaderTopFade(
+                  controller: _headerController,
+                  expandedHeight: headerHeight + 22,
+                  collapsedHeight: topPadding + 68 + (_isSearchVisible ? 48.0 : 0.0) + (hasContactChip ? 34.0 : 0.0),
+                ),
+              ),
+
+              // 2b. Barra superior FIXA (Título + Labels + Sync + "+") e SOMENTE a pílula de filtros encolhe até sumir
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: LiquidGlassBatch(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: topPadding + 6, bottom: 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Linha 1 (FIXA): Large Title "Lembretes" + Pílulas flutuantes
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              ValueListenableBuilder<bool>(
+                                valueListenable: _headerController.isScrolled,
+                                builder: (_, isScrolled, __) => AnimatedDefaultTextStyle(
+                                  duration: ExpressiveSprings.fastSpatialDuration,
+                                  curve: ExpressiveSprings.fastSpatial,
+                                  style: TextStyle(
+                                    fontSize: isScrolled ? 21.0 : 28.0,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: isScrolled ? -0.3 : -0.7,
+                                    color: Colors.white,
+                                  ),
+                                  child: const Text('Lembretes'),
                                 ),
-                                if (_isSyncing) ...[
+                              ),
+                            if (_isSyncing) ...[
+                              const SizedBox(width: 10),
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF6BA5D4)),
+                              ),
+                            ],
+                            const Spacer(),
+                            ExpressiveButtonGroup(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildHeaderIconBtn(
+                                    groupIndex: 0,
+                                    icon: Icons.label_outline_rounded,
+                                    isActive: _selectedLabels.isNotEmpty,
+                                    badgeCount: _selectedLabels.length,
+                                    tooltip: 'Filtrar por Labels',
+                                    onTap: () => _openLabelFilterModal(availableLabels),
+                                  ),
                                   const SizedBox(width: 8),
-                                  const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  _buildHeaderIconBtn(
+                                    groupIndex: 1,
+                                    icon: Icons.sync_rounded,
+                                    isActive: false,
+                                    tooltip: 'Sincronizar com Chatwoot',
+                                    onTap: _syncFromChatwoot,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  // Botão circular Liquid Glass "+" (Novo Lembrete)
+                                  ExpressiveGroupItem(
+                                    index: 2,
+                                    pushDistance: 6.0,
+                                    pressedScaleX: 1.08,
+                                    pressedScaleY: 0.92,
+                                    onTap: () async {
+                                      HapticFeedback.lightImpact();
+                                      final saved = await ReminderEditorSheet.show(context);
+                                      if (saved == true) {
+                                        _syncFromChatwoot();
+                                      }
+                                    },
+                                    child: SizedBox(
+                                      width: 36,
+                                      height: 36,
+                                      child: AppLiquidGlass.pill(
+                                        cornerRadius: 18,
+                                        blur: 0.0,
+                                        color: const Color(0x78255784),
+                                        interactiveTouch: true,
+                                        withShadow: false,
+                                        child: const Center(
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            size: 21,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ],
-                                const Spacer(),
-                                ExpressiveButtonGroup(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      // Botão + Novo Lembrete (à esquerda, antes da lupa)
-                                      _buildHeaderIconBtn(
-                                        groupIndex: 0,
-                                        icon: Icons.add_rounded,
-                                        isActive: true,
-                                        tooltip: 'Novo Lembrete',
-                                        onTap: () async {
-                                          final saved = await ReminderEditorSheet.show(context);
-                                          if (saved == true) {
-                                            _syncFromChatwoot();
-                                          }
-                                        },
-                                      ),
-                                      const SizedBox(width: 6),
-                                      // Botão Busca (mesmos ícones e comportamento da tela inicial)
-                                      _buildHeaderIconBtn(
-                                        groupIndex: 1,
-                                        icon: _isSearchVisible ? Icons.search_off_rounded : Icons.search_rounded,
-                                        isActive: _isSearchVisible || _searchController.text.isNotEmpty,
-                                        tooltip: 'Buscar por contato, título, label ou descrição',
-                                        onTap: _toggleSearchVisibility,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      // Botão Filtro de Labels
-                                      _buildHeaderIconBtn(
-                                        groupIndex: 2,
-                                        icon: Icons.label_outline_rounded,
-                                        isActive: _selectedLabels.isNotEmpty,
-                                        badgeCount: _selectedLabels.length,
-                                        tooltip: 'Filtrar por Labels',
-                                        onTap: () => _openLabelFilterModal(availableLabels),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      // Botão Sincronizar
-                                      _buildHeaderIconBtn(
-                                        groupIndex: 3,
-                                        icon: Icons.sync_rounded,
-                                        isActive: false,
-                                        tooltip: 'Sincronizar com Chatwoot',
-                                        onTap: _syncFromChatwoot,
-                                      ),
-                                    ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Linha 2 (Opcional): Campo de Busca expandido pela bolha inferior
+                      AnimatedSize(
+                        duration: ExpressiveSprings.defaultSpatialDuration,
+                        curve: ExpressiveSprings.safeSpatial,
+                        alignment: Alignment.topCenter,
+                        child: _isSearchVisible
+                            ? Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                child: TextField(
+                                  controller: _searchController,
+                                  focusNode: _searchFocusNode,
+                                  onChanged: (_) => setState(() {}),
+                                  style: const TextStyle(fontSize: 13.5, color: Colors.white),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white.withOpacity(0.11),
+                                    hintText: 'Filtrar por contato, título, label ou descrição...',
+                                    hintStyle: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.55)),
+                                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF6BA5D4)),
+                                    suffixIcon: _searchController.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(Icons.clear_rounded, size: 17, color: Colors.white70),
+                                            onPressed: () {
+                                              _searchController.clear();
+                                              setState(() {});
+                                            },
+                                          )
+                                        : null,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                      borderSide: const BorderSide(color: Color(0xFF3A75A4), width: 1.2),
+                                    ),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                                   ),
                                 ),
-                              ],
-                            ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+
+                      // Linha 3: Pílula de filtros (encolhe suavemente até sumir ao rolar para cima)
+                      CollapsibleFilterPill(
+                        controller: _headerController,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                          child: LiquidSegmentedControl(
+                            selectedIndex: _visibilityFilter == 'private'
+                                ? 1
+                                : (_visibilityFilter == 'shared' ? 2 : 0),
+                            onChanged: (idx) {
+                              const keys = ['all', 'private', 'shared'];
+                              setState(() => _visibilityFilter = keys[idx]);
+                            },
+                            items: const [
+                              LiquidSegmentItem(label: 'Todos'),
+                              LiquidSegmentItem(label: 'Meus'),
+                              LiquidSegmentItem(label: 'Equipe'),
+                            ],
                           ),
+                        ),
+                      ),
 
-                          // Barra de Pesquisa Animada (Física M3 Expressive)
-                          AnimatedSize(
-                            duration: ExpressiveSprings.defaultSpatialDuration,
-                            curve: ExpressiveSprings.safeSpatial,
-                            alignment: Alignment.topCenter,
-                            child: _isSearchVisible
-                                ? AnimatedOpacity(
-                                    duration: ExpressiveSprings.defaultEffectsDuration,
-                                    opacity: _isSearchVisible ? 1.0 : 0.0,
-                                    curve: ExpressiveSprings.defaultEffects,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                      child: TextField(
-                                        controller: _searchController,
-                                        focusNode: _searchFocusNode,
-                                        onChanged: (_) => setState(() {}),
-                                        style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                                        decoration: InputDecoration(
-                                          isDense: true,
-                                          filled: true,
-                                          fillColor: Colors.white.withOpacity(0.08),
-                                          hintText: 'Filtrar por contato, título, label ou descrição...',
-                                          hintStyle: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.85)),
-                                          prefixIcon: const Icon(Icons.search, size: 18, color: Colors.white),
-                                          suffixIcon: _searchController.text.isNotEmpty
-                                              ? IconButton(
-                                                  icon: const Icon(Icons.clear, size: 16, color: Colors.white),
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(() {});
-                                                  },
-                                                )
-                                              : null,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(22),
-                                            borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                                          ),
-                                          enabledBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(22),
-                                            borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                                          ),
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(22),
-                                            borderSide: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.2),
-                                          ),
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-
-                          const SizedBox(height: 6),
-
-                          // Linha de Chips: Todos, Meus, Equipe + Contato filtrado (com física de empurrar vizinhos)
-                          SizedBox(
-                            height: 34,
-                            child: ExpressiveButtonGroup(
-                              child: ListView(
-                                scrollDirection: Axis.horizontal,
-                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                      // Chip compacto de Contato filtrado (quando ativo)
+                      if (hasContactChip)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: GestureDetector(
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              setState(() {
+                                _filterByContactId = null;
+                                _filterByContactName = null;
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withOpacity(0.18),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0xFF34D399).withOpacity(0.55), width: 0.9),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _buildFilterChip('Todos', _visibilityFilter == 'all',
-                                      () => setState(() => _visibilityFilter = 'all'),
-                                      groupIndex: 0),
-                                  const SizedBox(width: 6),
-                                  _buildFilterChip('Meus', _visibilityFilter == 'private',
-                                      () => setState(() => _visibilityFilter = 'private'),
-                                      groupIndex: 1),
-                                  const SizedBox(width: 6),
-                                  _buildFilterChip('Equipe', _visibilityFilter == 'shared',
-                                      () => setState(() => _visibilityFilter = 'shared'),
-                                      groupIndex: 2),
-                                  if (_filterByContactId != null) ...[
-                                    const SizedBox(width: 8),
-                                    ExpressiveGroupItem(
-                                      index: 3,
-                                      pushDistance: 7.0,
-                                      onTap: () => setState(() {
-                                        _filterByContactId = null;
-                                        _filterByContactName = null;
-                                      }),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF10B981).withOpacity(0.22),
-                                          borderRadius: BorderRadius.circular(18),
-                                          border: Border.all(color: const Color(0xFF10B981).withOpacity(0.65)),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Text(
-                                              _filterByContactName ?? 'Contato',
-                                              style: const TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF34D399),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            const Icon(Icons.close_rounded, size: 13, color: Color(0xFF34D399)),
-                                          ],
-                                        ),
-                                      ),
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF34D399),
+                                      shape: BoxShape.circle,
                                     ),
-                                  ],
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _filterByContactName ?? 'Contato',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF34D399),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  const Icon(Icons.close_rounded, size: 14, color: Color(0xFF34D399)),
                                 ],
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -615,221 +662,159 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }
 
   Widget _buildBatchActionBar(List<Reminder> filtered, int uniqueContactCount) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: _buildFrostedCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${filtered.length} ${filtered.length == 1 ? 'lembrete' : 'lembretes'}',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
-                  ),
-                  Text(
-                    '$uniqueContactCount ${uniqueContactCount == 1 ? 'contato único' : 'contatos únicos'}',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                  ),
-                ],
-              ),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF14171F),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.08), width: 0.8),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${filtered.length} ${filtered.length == 1 ? 'lembrete' : 'lembretes'}',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+                Text(
+                  '$uniqueContactCount ${uniqueContactCount == 1 ? 'contato único' : 'contatos únicos'}',
+                  style: TextStyle(fontSize: 11.5, color: Colors.white.withOpacity(0.48)),
+                ),
+              ],
             ),
-            // Exportar CSV Filtrado
-            OutlinedButton.icon(
-              onPressed: () => _exportFilteredCsv(filtered),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: Colors.white.withOpacity(0.08),
-                side: BorderSide(color: Colors.white.withOpacity(0.24)),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.file_download_outlined, size: 16),
-              label: const Text('CSV', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ),
+          // Exportar CSV Filtrado
+          OutlinedButton.icon(
+            onPressed: () => _exportFilteredCsv(filtered),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              backgroundColor: Colors.white.withOpacity(0.07),
+              side: BorderSide(color: Colors.white.withOpacity(0.14)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 34),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            const SizedBox(width: 8),
-            // Enviar Mensagem em Massa para Filtrados
-            ElevatedButton.icon(
-              onPressed: () => _sendFilteredToMassSender(filtered),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF255784),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.send_time_extension_rounded, size: 15),
-              label: Text('Disparar ($uniqueContactCount)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+            icon: const Icon(Icons.file_download_outlined, size: 16),
+            label: const Text('CSV', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 8),
+          // Enviar Mensagem em Massa para Filtrados
+          ElevatedButton.icon(
+            onPressed: () => _sendFilteredToMassSender(filtered),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF255784),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              minimumSize: const Size(0, 34),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-          ],
-        ),
+            icon: const Icon(Icons.send_time_extension_rounded, size: 15),
+            label: Text('Disparar ($uniqueContactCount)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildReminderCard(Reminder item) {
-    final dateFmt = DateFormat('dd/MM/yyyy • HH:mm');
+  Widget _buildReminderCard(Reminder item, {bool showDivider = true}) {
+    final dateFmt = DateFormat('dd/MM · HH:mm');
     final canDelete = item.canDeleteBy(_currentUserId);
     final labelsToShow = item.allLabels;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: _buildFrostedCard(
-        borderColor: item.isOverdue ? const Color(0xFFEF4444).withOpacity(0.55) : null,
-        borderWidth: item.isOverdue ? 1.2 : 1.0,
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: () => _openContactChat(item),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(6, 10, 10, 10),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        splashColor: Colors.white.withOpacity(0.06),
+        highlightColor: Colors.white.withOpacity(0.05),
+        onTap: () => _openContactChat(item),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 11, 10, 11),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Checkbox(
-                    value: item.isCompleted,
-                    activeColor: const Color(0xFF3A75A4),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                    onChanged: (_) => ReminderService.toggleReminder(item),
+                  // Indicador sutil de atraso + Checkbox Liquid Glass
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: AppLiquidGlass.checkbox(
+                      value: item.isCompleted,
+                      onChanged: (_) => ReminderService.toggleReminder(item),
+                    ),
                   ),
+                  const SizedBox(width: 2),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Linha 1: Contato + Selo Visibilidade
+                        // Linha 1: Título do lembrete + Atrasado / Data curta
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
                           children: [
                             Expanded(
-                              child: GestureDetector(
-                                onTap: () => setState(() {
-                                  _filterByContactId = item.contactId;
-                                  _filterByContactName = item.contactName;
-                                }),
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.person_rounded, size: 14, color: Colors.white.withOpacity(0.75)),
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        item.contactName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                    if (item.contactPhone != null && item.contactPhone!.isNotEmpty) ...[
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        item.contactPhone!,
-                                        style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
-                                      ),
-                                    ],
-                                  ],
+                              child: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
+                                  color: item.isCompleted ? Colors.white.withOpacity(0.42) : Colors.white,
+                                  decoration: item.isCompleted ? TextDecoration.lineThrough : null,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: item.isShared
-                                    ? const Color(0xFF10B981).withOpacity(0.16)
-                                    : Colors.white.withOpacity(0.10),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: item.isShared
-                                      ? const Color(0xFF10B981).withOpacity(0.50)
-                                      : Colors.white.withOpacity(0.22),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    item.isShared ? Icons.groups_rounded : Icons.lock_outline_rounded,
-                                    size: 10,
-                                    color: item.isShared ? const Color(0xFF34D399) : Colors.white.withOpacity(0.85),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    item.isShared ? 'Equipe' : 'Individual',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: item.isShared ? const Color(0xFF34D399) : Colors.white.withOpacity(0.85),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-
-                      // Linha 2: Título
-                      Text(
-                        item.title,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: item.isCompleted ? const Color(0xFF94A3B8) : Colors.white,
-                          decoration: item.isCompleted ? TextDecoration.lineThrough : null,
-                        ),
-                      ),
-
-                      // Linha 3: Descrição
-                      if (item.description.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          item.description,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: item.isCompleted ? const Color(0xFF64748B) : const Color(0xFFCBD5E1),
-                          ),
-                        ),
-                      ],
-                      // Linha 4: Data/Hora do Alarme (se definido) + Autor (se compartilhado)
-                      if (item.reminderDate != null || (item.isShared && item.createdByName.isNotEmpty)) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
                             if (item.reminderDate != null) ...[
-                              Icon(
-                                Icons.access_time_rounded,
-                                size: 12.5,
-                                color: item.isCompleted
-                                    ? const Color(0xFF34D399)
-                                    : (item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24)),
-                              ),
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 8),
                               Text(
                                 dateFmt.format(item.reminderDate!),
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
                                   color: item.isCompleted
                                       ? const Color(0xFF34D399)
                                       : (item.isOverdue ? const Color(0xFFF87171) : const Color(0xFFFBBF24)),
                                 ),
                               ),
-                              if (item.isOverdue) ...[
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+
+                        // Linha 2: Contato (toque para filtrar) + micro-ponto de visibilidade
+                        GestureDetector(
+                          onTap: () => setState(() {
+                            _filterByContactId = item.contactId;
+                            _filterByContactName = item.contactName;
+                          }),
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  item.contactName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF6BA5D4),
+                                  ),
+                                ),
+                              ),
+                              if (item.isOverdue && !item.isCompleted) ...[
                                 const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFEF4444).withOpacity(0.22),
+                                    color: const Color(0xFFEF4444).withOpacity(0.20),
                                     borderRadius: BorderRadius.circular(5),
                                   ),
                                   child: const Text(
@@ -839,134 +824,178 @@ class _RemindersScreenState extends State<RemindersScreen> {
                                 ),
                               ],
                             ],
-                            if (item.isShared && item.createdByName.isNotEmpty) ...[
-                              if (item.reminderDate != null) const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  item.reminderDate != null
-                                      ? '• ${item.createdByName.split(' ').first}'
-                                      : 'por ${item.createdByName.split(' ').first}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
-                                ),
-                              ),
-                            ],
-                          ],
+                          ),
                         ),
-                      ],
 
-                      // Linha 5: Labels
-                      if (labelsToShow.isNotEmpty) ...[
-                        const SizedBox(height: 6),
+                        // Linha 3: Descrição
+                        if (item.description.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            item.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.32,
+                              color: item.isCompleted
+                                  ? Colors.white.withOpacity(0.32)
+                                  : Colors.white.withOpacity(0.56),
+                            ),
+                          ),
+                        ],
+
+                        // Linha 4: Metadados minimalistas com micro-pontos + labels
+                        const SizedBox(height: 5),
                         Wrap(
-                          spacing: 5,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
                           runSpacing: 4,
-                          children: labelsToShow.map((l) {
-                            final isSelectedLabel = _selectedLabels.contains(l);
-                            return GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  if (isSelectedLabel) {
-                                    _selectedLabels.remove(l);
-                                  } else {
-                                    _selectedLabels.add(l);
-                                  }
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  gradient: isSelectedLabel
-                                      ? const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)])
-                                      : null,
-                                  color: isSelectedLabel ? null : Colors.white.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(7),
-                                  border: Border.all(
-                                    color: isSelectedLabel
-                                        ? Colors.white.withOpacity(0.35)
-                                        : Colors.white.withOpacity(0.20),
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: item.isShared ? const Color(0xFF34D399) : Colors.white.withOpacity(0.35),
+                                    shape: BoxShape.circle,
                                   ),
                                 ),
-                                child: Text(
-                                  '#$l',
-                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.white),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-
-                // Ações: Editar / Excluir
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF94A3B8)),
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(),
-                      tooltip: 'Editar Lembrete',
-                      onPressed: () async {
-                        final saved = await ReminderEditorSheet.show(
-                          context,
-                          editingReminder: item,
-                          initialContact: Contact(
-                            id: item.contactId,
-                            name: item.contactName,
-                            phoneNumber: item.contactPhone,
-                            email: item.contactEmail,
-                            thumbnail: item.contactAvatar,
-                          ),
-                        );
-                        if (saved == true) _syncFromChatwoot();
-                      },
-                    ),
-                    if (canDelete)
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFF87171)),
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(),
-                        tooltip: 'Excluir Lembrete',
-                        onPressed: () async {
-                          final confirm = await showExpressiveDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              backgroundColor: const Color(0xFF131D31),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                              title: const Text('Excluir Lembrete?', style: TextStyle(color: Colors.white, fontSize: 16)),
-                              content: Text(
-                                'Remover "${item.title}" do contato ${item.contactName}?',
-                                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: const Text('Cancelar', style: TextStyle(color: Color(0xFF94A3B8))),
-                                ),
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  child: const Text('Excluir', style: TextStyle(color: Colors.white)),
+                                const SizedBox(width: 5),
+                                Text(
+                                  item.isShared ? 'EQUIPE' : 'INDIVIDUAL',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: item.isShared ? const Color(0xFF34D399) : Colors.white.withOpacity(0.45),
+                                    letterSpacing: 0.35,
+                                  ),
                                 ),
                               ],
                             ),
+                            if (item.isShared && item.createdByName.isNotEmpty) ...[
+                              Text('·', style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.28))),
+                              Text(
+                                item.createdByName.split(' ').first,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFC4B5FD),
+                                ),
+                              ),
+                            ],
+                            ...labelsToShow.map((l) {
+                              final isSelectedLabel = _selectedLabels.contains(l);
+                              return GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    if (isSelectedLabel) {
+                                      _selectedLabels.remove(l);
+                                    } else {
+                                      _selectedLabels.add(l);
+                                    }
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+                                  decoration: BoxDecoration(
+                                    color: isSelectedLabel
+                                        ? const Color(0xFF255784).withOpacity(0.65)
+                                        : Colors.white.withOpacity(0.08),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '#$l',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isSelectedLabel ? Colors.white : Colors.white.withOpacity(0.70),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Ações discretas: Editar / Excluir
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.edit_outlined, size: 18, color: Colors.white.withOpacity(0.45)),
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(),
+                        tooltip: 'Editar Lembrete',
+                        onPressed: () async {
+                          final saved = await ReminderEditorSheet.show(
+                            context,
+                            editingReminder: item,
+                            initialContact: Contact(
+                              id: item.contactId,
+                              name: item.contactName,
+                              phoneNumber: item.contactPhone,
+                              email: item.contactEmail,
+                              thumbnail: item.contactAvatar,
+                            ),
                           );
-                          if (confirm == true) {
-                            await ReminderService.deleteReminder(item);
-                          }
+                          if (saved == true) _syncFromChatwoot();
                         },
                       ),
-                  ],
-                ),
-              ],
+                      if (canDelete)
+                        IconButton(
+                          icon: Icon(Icons.delete_outline_rounded, size: 18, color: const Color(0xFFF87171).withOpacity(0.85)),
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(),
+                          tooltip: 'Excluir Lembrete',
+                          onPressed: () async {
+                            final confirm = await showExpressiveDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                backgroundColor: const Color(0xFF14171F),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                title: const Text('Excluir Lembrete?', style: TextStyle(color: Colors.white, fontSize: 16)),
+                                content: Text(
+                                  'Remover "${item.title}" do contato ${item.contactName}?',
+                                  style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancelar', style: TextStyle(color: Color(0xFF94A3B8))),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Excluir', style: TextStyle(color: Colors.white)),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true) {
+                              await ReminderService.deleteReminder(item);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
+
+            // Divisor fino estilo iOS alinhado ao texto
+            if (showDivider)
+              Container(
+                margin: const EdgeInsets.only(left: 50, right: 16),
+                height: 0.55,
+                color: Colors.white.withOpacity(0.09),
+              ),
+          ],
         ),
-      ),
       ),
     );
   }
@@ -981,87 +1010,50 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }) {
     return ExpressiveGroupItem(
       index: groupIndex,
-      pushDistance: 6.5,
+      pushDistance: 6.0,
       pressedScaleX: 1.08,
       pressedScaleY: 0.92,
       onTap: onTap,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          AnimatedContainer(
-            duration: ExpressiveSprings.defaultEffectsDuration,
-            curve: ExpressiveSprings.defaultEffects,
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              gradient: isActive
-                  ? const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)])
-                  : null,
-              color: isActive ? null : Colors.white.withOpacity(0.10),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: isActive ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.22),
-              ),
-            ),
-            child: AnimatedSwitcher(
-              duration: ExpressiveSprings.fastSpatialDuration,
-              switchInCurve: ExpressiveSprings.fastSpatial,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
-              child: Icon(icon, key: ValueKey(icon), color: Colors.white, size: 18),
-            ),
-          ),
-          if (badgeCount > 0)
-            Positioned(
-              top: -3,
-              right: -3,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3A75A4),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withOpacity(0.40), width: 0.8),
-                ),
-                child: Text(
-                  '$badgeCount',
-                  style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.white),
+      child: Tooltip(
+        message: tooltip,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: AppLiquidGlass.pill(
+                cornerRadius: 18,
+                blur: 0.0,
+                color: isActive ? const Color(0x78255784) : const Color(0x36181D27),
+                interactiveTouch: true,
+                withShadow: false,
+                child: Center(
+                  child: Icon(
+                    icon,
+                    color: Colors.white.withOpacity(isActive ? 1.0 : 0.90),
+                    size: 18,
+                  ),
                 ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap, {int groupIndex = 0}) {
-    return ExpressiveGroupItem(
-      index: groupIndex,
-      pushDistance: 7.5,
-      pressedScaleX: 1.07,
-      pressedScaleY: 0.94,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: ExpressiveSprings.defaultEffectsDuration,
-        curve: ExpressiveSprings.defaultEffects,
-        padding: const EdgeInsets.symmetric(horizontal: 13),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: isSelected
-              ? const LinearGradient(colors: [Color(0xFF255784), Color(0xFF3A75A4)])
-              : null,
-          color: isSelected ? null : Colors.white.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.18),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-            color: Colors.white,
-          ),
+            if (badgeCount > 0)
+              Positioned(
+                top: -3,
+                right: -3,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3A75A4),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$badgeCount',
+                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Colors.white),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -1073,37 +1065,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
     Color? borderColor,
     double borderWidth = 1.0,
   }) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.18),
-                const Color(0xFF0F172A).withOpacity(0.48),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: borderColor ?? Colors.white.withOpacity(0.24),
-              width: borderWidth,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.20),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: child,
-        ),
-      ),
+    return AppLiquidGlass.cardLite(
+      cornerRadius: 18,
+      color: const Color(0x660F172A),
+      borderTint: borderColor,
+      child: padding != null ? Padding(padding: padding, child: child) : child,
     );
   }
 }

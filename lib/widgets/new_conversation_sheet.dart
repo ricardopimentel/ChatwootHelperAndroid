@@ -7,6 +7,7 @@ import '../core/storage/storage_service.dart';
 import '../models/conversation.dart';
 import '../services/chatwoot_service.dart';
 import 'frosted_modal_shell.dart';
+import 'glass_option_popover.dart';
 
 class NewConversationSheet extends StatefulWidget {
   final int accountId;
@@ -49,6 +50,7 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
   final _searchController = TextEditingController();
   final _phoneController = TextEditingController();
   final _nameController = TextEditingController();
+  final _inboxAnchorKey = GlobalKey();
 
   int _mode = 0; // 0 = Pesquisar contato, 1 = Digitar número
   int? _selectedInboxId;
@@ -142,10 +144,11 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
   }
 
   String _getInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts.first.isEmpty) return 'C';
-    if (parts.length == 1) return parts[0][0].toUpperCase();
-    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'C';
+    final first = parts[0].characters.first;
+    if (parts.length == 1) return first.toUpperCase();
+    return '$first${parts[1].characters.first}'.toUpperCase();
   }
 
   Future<void> _openConversation({
@@ -199,9 +202,29 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
     );
   }
 
+  Future<void> _openInboxPopover() async {
+    if (_isOpening || widget.inboxesMap.length <= 1) return;
+    final picked = await showGlassOptionPopover<int>(
+      context: context,
+      anchorKey: _inboxAnchorKey,
+      selectedValue: _selectedInboxId,
+      options: widget.inboxesMap.entries
+          .map((e) => GlassPopoverOption<int>(
+                value: e.key,
+                label: e.value,
+                dotColor: const Color(0xFF34D399),
+              ))
+          .toList(),
+    );
+    if (picked != null && picked != _selectedInboxId && mounted) {
+      setState(() => _selectedInboxId = picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasMultipleInboxes = widget.inboxesMap.length > 1;
+    final selectedInboxName = _selectedInboxId != null ? (widget.inboxesMap[_selectedInboxId] ?? 'Caixa') : 'Caixa';
     final query = _searchController.text.trim();
     final queryDigits = query.replaceAll(RegExp(r'\D'), '');
     final displayContacts = query.length >= 2 ? _searchResults : _getRecentContactsFallback();
@@ -214,55 +237,8 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
       headerExtra: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            if (hasMultipleInboxes) ...[
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 5),
-                child: Text(
-                  'ENVIAR PELA CAIXA DE ENTRADA',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white.withOpacity(0.60),
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withOpacity(0.20)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.all_inbox_rounded, color: Colors.white, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<int>(
-                          value: _selectedInboxId,
-                          isExpanded: true,
-                          dropdownColor: const Color(0xFF0F172A),
-                          iconEnabledColor: Colors.white70,
-                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                          items: widget.inboxesMap.entries
-                              .map((e) => DropdownMenuItem<int>(
-                                    value: e.key,
-                                    child: Text(e.value, overflow: TextOverflow.ellipsis),
-                                  ))
-                              .toList(),
-                          onChanged: _isOpening ? null : (val) => setState(() => _selectedInboxId = val),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
             ExpressiveButtonGroup(
               child: Row(
                 children: [
@@ -284,6 +260,60 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
                 ],
               ),
             ),
+            if (hasMultipleInboxes) ...[
+              const SizedBox(height: 8),
+              ExpressivePressable(
+                onTap: _openInboxPopover,
+                pressedScale: 0.98,
+                child: Container(
+                  key: _inboxAnchorKey,
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.85),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.all_inbox_rounded, size: 16, color: Colors.white.withOpacity(0.75)),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Caixa:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.white.withOpacity(0.55),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF34D399),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          selectedInboxName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(Icons.unfold_more_rounded, size: 17, color: Colors.white.withOpacity(0.65)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -455,6 +485,10 @@ class _NewConversationSheetState extends State<NewConversationSheet> {
                               ? CachedNetworkImage(
                                   imageUrl: thumb,
                                   fit: BoxFit.cover,
+                                  memCacheWidth: 120,
+                                  memCacheHeight: 120,
+                                  fadeInDuration: Duration.zero,
+                                  fadeOutDuration: Duration.zero,
                                   errorWidget: (_, __, ___) => Center(
                                     child: Text(_getInitials(name), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
                                   ),

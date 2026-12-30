@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:image/image.dart' as img;
+import '../../core/theme/app_liquid_glass.dart';
 
 class ImageEditorResult {
   final File file;
@@ -408,18 +409,12 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   }
 
   Widget _buildTopBar() {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.10),
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withOpacity(0.16), width: 0.8),
-            ),
-          ),
-          child: Row(
+    return AppLiquidGlass.headerBar(
+      blur: 2.0,
+      tint: const Color(0x1E070D17),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
             children: [
               // Fechar / Cancelar
               _buildTopToolBtn(
@@ -491,8 +486,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildDrawingToolbar() {
@@ -810,37 +804,30 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
 
   Widget _buildBottomBar() {
     final bottomPad = MediaQuery.of(context).padding.bottom;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
+    return AppLiquidGlass.headerBar(
+      blur: 2.0,
+      tint: const Color(0x1E070D17),
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad + 14),
+        child: SizedBox(
           width: double.infinity,
-          padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad + 14),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.10),
-            border: Border(
-              top: BorderSide(color: Colors.white.withOpacity(0.16), width: 0.8),
+          height: 48,
+          child: ElevatedButton.icon(
+            onPressed: _isProcessing ? null : _handleFinishEditing,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF255784),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: Color(0xFF3A75A4), width: 0.9),
+              ),
             ),
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _isProcessing ? null : _handleFinishEditing,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF255784),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: const BorderSide(color: Color(0xFF3A75A4), width: 0.9),
-                ),
-              ),
-              icon: const Icon(Icons.check_rounded, size: 20),
-              label: const Text(
-                'Concluir edição',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
+            icon: const Icon(Icons.check_rounded, size: 20),
+            label: const Text(
+              'Concluir edição',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
           ),
         ),

@@ -1,7 +1,7 @@
-import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/motion/expressive_motion.dart';
+import '../core/theme/app_liquid_glass.dart';
 
 class MediaViewerDialog extends StatefulWidget {
   final List<String> mediaUrls;
@@ -120,141 +120,99 @@ class _MediaViewerDialogState extends State<MediaViewerDialog> {
               },
             ),
 
-            // Botão Esquerdo (Anterior) - Carrossel
+            // Botão Esquerdo (Anterior) - Carrossel Liquid Glass Cristalino
             if (hasMultiple && _currentIndex > 0)
               Positioned(
                 left: 14,
                 child: GestureDetector(
                   onTap: _goToPrevious,
-                  child: ClipOval(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Colors.white.withOpacity(0.20),
-                              const Color(0xFF0F172A).withOpacity(0.48),
-                            ],
-                          ),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.0),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 10, offset: const Offset(0, 3)),
-                          ],
-                        ),
-                        child: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 19),
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: AppLiquidGlass.pill(
+                      cornerRadius: 22,
+                      blur: 1.6,
+                      interactiveTouch: true,
+                      child: const Center(
+                        child: Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 19),
                       ),
                     ),
                   ),
                 ),
               ),
 
-            // Botão Direito (Próximo) - Carrossel
+            // Botão Direito (Próximo) - Carrossel Liquid Glass Cristalino
             if (hasMultiple && _currentIndex < total - 1)
               Positioned(
                 right: 14,
                 child: GestureDetector(
                   onTap: _goToNext,
-                  child: ClipOval(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Colors.white.withOpacity(0.20),
-                              const Color(0xFF0F172A).withOpacity(0.48),
-                            ],
-                          ),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.0),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 10, offset: const Offset(0, 3)),
-                          ],
-                        ),
-                        child: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 19),
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: AppLiquidGlass.pill(
+                      cornerRadius: 22,
+                      blur: 1.6,
+                      interactiveTouch: true,
+                      child: const Center(
+                        child: Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 19),
                       ),
                     ),
                   ),
                 ),
               ),
 
-            // Barra Superior com Título, Contador (ex: 2 / 6) e Fechar
+            // Barra Superior Liquid Glass Cristalino sobre a mídia
             Positioned(
               top: 10,
               left: 12,
               right: 12,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Colors.white.withOpacity(0.18),
-                          const Color(0xFF0F172A).withOpacity(0.48),
-                        ],
+              child: AppLiquidGlass.pill(
+                cornerRadius: 24,
+                blur: 1.8,
+                color: const Color(0x1E0F172A),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Colors.white),
+                        onPressed: () => Navigator.pop(context),
+                        tooltip: 'Fechar',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
                       ),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 16, offset: const Offset(0, 4)),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, color: Colors.white),
-                          onPressed: () => Navigator.pop(context),
-                          tooltip: 'Fechar',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
+                      ),
+                      if (hasMultiple)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white.withOpacity(0.24)),
+                          ),
                           child: Text(
-                            widget.title,
+                            '${_currentIndex + 1} / $total',
                             style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
                               color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (hasMultiple)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.white.withOpacity(0.24)),
-                            ),
-                            child: Text(
-                              '${_currentIndex + 1} / $total',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
               ),

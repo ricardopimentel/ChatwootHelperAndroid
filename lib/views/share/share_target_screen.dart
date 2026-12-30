@@ -5,13 +5,16 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import '../../core/motion/expressive_motion.dart';
 import '../../core/services/share_intent_service.dart';
 import '../../core/storage/conversations_cache_service.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../models/conversation.dart';
 import '../../services/chatwoot_service.dart';
 import '../chats/chat_detail_screen.dart';
+import '../chats/image_editor_screen.dart';
 
 class _ShareTarget {
   final String key;
@@ -75,11 +78,58 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
   int _sendingTotal = 0;
 
   final Map<String, _ShareTarget> _selectedTargets = {};
+  late List<SharedMediaItem> _sharedItems;
+  final Set<int> _editedIndices = {};
+  int _previewRevision = 0;
 
   @override
   void initState() {
     super.initState();
+    _sharedItems = List<SharedMediaItem>.from(widget.sharedItems);
     _loadInitialData();
+  }
+
+  /// Abre o mesmo Editor de Imagens do app para recortar, girar ou desenhar antes de enviar
+  Future<void> _editSharedImage(int index) async {
+    if (_isSending || index < 0 || index >= _sharedItems.length) return;
+    final item = _sharedItems[index];
+    if (!item.isImage || item.path == null || item.path!.isEmpty) return;
+
+    final file = File(item.path!);
+    if (!await file.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Arquivo de imagem indisponível para edição.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+    if (!mounted) return;
+    final editResult = await Navigator.push<ImageEditorResult>(
+      context,
+      ExpressivePageRoute(
+        builder: (_) => ImageEditorScreen(imageFile: file),
+      ),
+    );
+
+    if (editResult != null && mounted) {
+      await FileImage(file).evict();
+      await FileImage(editResult.file).evict();
+      if (!mounted) return;
+      setState(() {
+        _sharedItems[index] = item.copyWith(
+          path: editResult.file.path,
+          name: p.basename(editResult.file.path),
+          mimeType: 'image/png',
+        );
+        _editedIndices.add(index);
+        _previewRevision++;
+      });
+    }
   }
 
   @override
@@ -460,7 +510,7 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
 
     if (!mounted) return;
     if (conv != null) {
-      final items = List<SharedMediaItem>.from(widget.sharedItems);
+      final items = List<SharedMediaItem>.from(_sharedItems);
       final nav = Navigator.of(context);
       ShareIntentService.clearSharedMedia();
       nav.pop();
@@ -498,7 +548,7 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
     // Prepara texto e lista de arquivos PlatformFile a partir dos itens compartilhados
     final textParts = <String>[];
     final files = <PlatformFile>[];
-    for (final item in widget.sharedItems) {
+    for (final item in _sharedItems) {
       if (item.text != null && item.text!.trim().isNotEmpty) {
         textParts.add(item.text!.trim());
       }
@@ -627,20 +677,11 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.85,
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, -4)),
-              ],
-            ),
-            child: Column(
+      child: AppLiquidGlass.modal(
+        cornerRadius: 28,
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.85,
+          child: Column(
               children: [
                 // Parte superior: vidro acinzentado fosco uniforme (padrão oficial)
                 Container(
@@ -1067,8 +1108,8 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
                                           padding: const EdgeInsets.symmetric(horizontal: 12),
                                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                                         ),
-                                        icon: const Icon(Icons.edit_outlined, size: 16),
-                                        label: const Text('Editar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                                        icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+                                        label: const Text('Abrir chat', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
@@ -1113,19 +1154,122 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
             ),
           ),
         ),
-      ),
     );
   }
 
   Widget _buildSharedPreviewBanner() {
-    if (widget.sharedItems.isEmpty) return const SizedBox.shrink();
-    final first = widget.sharedItems.first;
-    final title = widget.sharedItems.length > 1
-        ? '${widget.sharedItems.length} itens prontos para enviar'
+    if (_sharedItems.isEmpty) return const SizedBox.shrink();
+
+    // Caso 1: Múltiplos itens com pelo menos uma imagem -> mostra tira horizontal com edição individual por imagem
+    final hasAnyImage = _sharedItems.any((item) => item.isImage && item.path != null);
+    if (_sharedItems.length > 1 && hasAnyImage) {
+      final editedCount = _editedIndices.length;
+      return Container(
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_sharedItems.length} itens prontos para enviar',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12.5),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  editedCount > 0 ? '$editedCount editada(s)' : 'Toque para editar',
+                  style: TextStyle(
+                    color: editedCount > 0 ? const Color(0xFF6EE7B7) : Colors.white.withOpacity(0.68),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 54,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _sharedItems.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, idx) {
+                  final item = _sharedItems[idx];
+                  final canEdit = item.isImage && item.path != null;
+                  final isEdited = _editedIndices.contains(idx);
+                  return GestureDetector(
+                    onTap: canEdit && !_isSending ? () => _editSharedImage(idx) : null,
+                    child: Stack(
+                      children: [
+                        Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isEdited
+                                  ? const Color(0xFF10B981).withOpacity(0.85)
+                                  : Colors.white.withOpacity(0.22),
+                              width: isEdited ? 1.4 : 0.9,
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: _buildThumbnailFor(item, idx),
+                          ),
+                        ),
+                        if (canEdit)
+                          Positioned(
+                            right: 3,
+                            bottom: 3,
+                            child: Container(
+                              padding: const EdgeInsets.all(3.5),
+                              decoration: BoxDecoration(
+                                color: isEdited ? const Color(0xFF10B981) : const Color(0xFF255784),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white.withOpacity(0.75), width: 0.9),
+                              ),
+                              child: Icon(
+                                isEdited ? Icons.check_rounded : Icons.edit_rounded,
+                                size: 10,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Caso 2: Item único (ou vários itens sem imagem)
+    final first = _sharedItems.first;
+    final isEditableSingleImage = _sharedItems.length == 1 && first.isImage && first.path != null;
+    final isEdited = _editedIndices.contains(0);
+    final title = _sharedItems.length > 1
+        ? '${_sharedItems.length} itens prontos para enviar'
         : (first.name ?? (first.type == 'text' ? 'Texto compartilhado' : 'Arquivo'));
-    final subtitle = first.text != null && first.text!.isNotEmpty
-        ? first.text!
-        : (first.mimeType ?? 'Mídia pronta para envio');
+    final subtitle = isEditableSingleImage
+        ? (isEdited ? 'Imagem editada • toque para ajustar' : 'Imagem pronta • recorte, gire ou desenhe')
+        : (first.text != null && first.text!.isNotEmpty
+            ? first.text!
+            : (first.mimeType ?? 'Mídia pronta para envio'));
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -1133,21 +1277,45 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.08),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withOpacity(0.18), width: 0.8),
+        border: Border.all(
+          color: isEdited ? const Color(0xFF10B981).withOpacity(0.55) : Colors.white.withOpacity(0.18),
+          width: 0.9,
+        ),
       ),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: _buildThumbnail(),
+          GestureDetector(
+            onTap: isEditableSingleImage && !_isSending ? () => _editSharedImage(0) : null,
+            child: Stack(
+              children: [
+                Container(
+                  width: isEditableSingleImage ? 50 : 38,
+                  height: isEditableSingleImage ? 50 : 38,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: _buildThumbnailFor(first, 0),
+                  ),
+                ),
+                if (isEditableSingleImage && isEdited)
+                  Positioned(
+                    right: 2,
+                    bottom: 2,
+                    child: Container(
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 0.8),
+                      ),
+                      child: const Icon(Icons.check_rounded, size: 9, color: Colors.white),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 10),
@@ -1165,34 +1333,72 @@ class _ShareTargetScreenState extends State<ShareTargetScreen> {
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: TextStyle(color: Colors.white.withOpacity(0.68), fontSize: 11),
+                  style: TextStyle(
+                    color: isEdited ? const Color(0xFF6EE7B7) : Colors.white.withOpacity(0.68),
+                    fontSize: 11,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
+          if (isEditableSingleImage) ...[
+            const SizedBox(width: 8),
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _isSending ? null : () => _editSharedImage(0),
+                borderRadius: BorderRadius.circular(18),
+                child: Ink(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Colors.white.withOpacity(0.28), width: 0.85),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.edit_rounded, size: 13.5, color: Colors.white),
+                      SizedBox(width: 5),
+                      Text(
+                        'Editar',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildThumbnail() {
-    final first = widget.sharedItems.first;
-    if (first.isImage && first.path != null) {
+  Widget _buildThumbnailFor(SharedMediaItem item, int idx) {
+    if (item.isImage && item.path != null) {
       return Image.file(
-        File(first.path!),
+        File(item.path!),
+        key: ValueKey('${item.path}_${_previewRevision}_$idx'),
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => const Icon(Icons.image_rounded, color: Colors.white, size: 20),
       );
     }
-    if (first.isVideo) {
+    if (item.isVideo) {
       return const Icon(Icons.videocam_rounded, color: Colors.white, size: 20);
     }
-    if (first.isAudio) {
+    if (item.isAudio) {
       return const Icon(Icons.mic_rounded, color: Colors.white, size: 20);
     }
-    if (first.type == 'text') {
+    if (item.type == 'text') {
       return const Icon(Icons.text_fields_rounded, color: Colors.white, size: 20);
     }
     return const Icon(Icons.insert_drive_file_rounded, color: Colors.white, size: 20);

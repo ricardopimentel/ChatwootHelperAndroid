@@ -229,7 +229,8 @@ class _ExpressiveBottomSheetHost extends StatefulWidget {
 class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
     with SingleTickerProviderStateMixin {
   late final AnimationController _dragController;
-  double _dragOffset = 0.0;
+  final ValueNotifier<double> _dragOffsetNotifier = ValueNotifier<double>(0.0);
+  late final Listenable _combinedAnimation;
   bool _dismissing = false;
 
   @override
@@ -237,38 +238,37 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
     super.initState();
     _dragController = AnimationController.unbounded(vsync: this)
       ..addListener(() {
-        if (mounted) {
-          setState(() => _dragOffset = _dragController.value);
-        }
+        _dragOffsetNotifier.value = _dragController.value;
       });
+    _combinedAnimation = Listenable.merge([widget.animation, _dragOffsetNotifier]);
   }
 
   @override
   void dispose() {
     _dragController.dispose();
+    _dragOffsetNotifier.dispose();
     super.dispose();
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
     if (!widget.enableDrag || _dismissing) return;
     _dragController.stop();
-    final next = _dragOffset + details.delta.dy;
-    setState(() {
-      if (next < 0) {
-        // Resistência elástica (rubber-banding) ao puxar para cima
-        _dragOffset = next * 0.25;
-      } else {
-        _dragOffset = next;
-      }
-    });
+    final next = _dragOffsetNotifier.value + details.delta.dy;
+    if (next < 0) {
+      // Resistência elástica (rubber-banding) ao puxar para cima
+      _dragOffsetNotifier.value = next * 0.25;
+    } else {
+      _dragOffsetNotifier.value = next;
+    }
   }
 
   void _handleDragEnd(DragEndDetails details) {
     if (!widget.enableDrag || _dismissing) return;
     final velocity = details.primaryVelocity ?? 0.0;
     final screenH = MediaQuery.of(context).size.height;
+    final currentOffset = _dragOffsetNotifier.value;
 
-    if (velocity > 620 || _dragOffset > screenH * 0.18) {
+    if (velocity > 620 || currentOffset > screenH * 0.18) {
       _dismissing = true;
       HapticFeedback.selectionClick();
       widget.onDismiss();
@@ -278,7 +278,7 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
     // Retorno elástico em mola real para 0 (com quique perceptível)
     final sim = SpringSimulation(
       ExpressiveSprings.interactiveSpring,
-      _dragOffset,
+      currentOffset,
       0.0,
       velocity,
     );
@@ -291,15 +291,17 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
 
     // Remove o padding superior (status bar) exatamente como o showModalBottomSheet nativo
     // para impedir que ListViews dentro do modal ganhem um vão vazio no topo.
-    final content = MediaQuery.removePadding(
-      context: context,
-      removeTop: true,
-      child: ExpressiveSheetDragScope(
-        onDragUpdate: _handleDragUpdate,
-        onDragEnd: _handleDragEnd,
-        child: Material(
-          type: MaterialType.transparency,
-          child: widget.child,
+    final content = RepaintBoundary(
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: ExpressiveSheetDragScope(
+          onDragUpdate: _handleDragUpdate,
+          onDragEnd: _handleDragEnd,
+          child: Material(
+            type: MaterialType.transparency,
+            child: widget.child,
+          ),
         ),
       ),
     );
@@ -312,7 +314,7 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
     }
 
     return AnimatedBuilder(
-      animation: widget.animation,
+      animation: _combinedAnimation,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -321,7 +323,7 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
             left: 0,
             right: 0,
             bottom: -72,
-            height: 76,
+            height: 72,
             child: IgnorePointer(
               child: Container(
                 color: const Color(0xFF182230).withOpacity(0.92),
@@ -338,12 +340,8 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
         final spatialT = isReversing
             ? Curves.easeInCubic.transform(rawT)
             : ExpressiveSprings.slowSpatial.transform(rawT);
-        final fadeT = isReversing
-            ? Curves.easeIn.transform(rawT)
-            : ExpressiveSprings.defaultEffects.transform(rawT);
 
         // Movimento vertical REAL com quique de mola (permite dy negativo no overshoot!)
-        // Limitamos o overshoot visual a ~5% da altura para ficar elástico e elegante
         final slideFraction = (1.0 - spatialT).clamp(-0.055, 1.0);
 
         return Align(
@@ -351,11 +349,8 @@ class _ExpressiveBottomSheetHostState extends State<_ExpressiveBottomSheetHost>
           child: FractionalTranslation(
             translation: Offset(0, slideFraction),
             child: Transform.translate(
-              offset: Offset(0, _dragOffset),
-              child: Opacity(
-                opacity: fadeT.clamp(0.0, 1.0),
-                child: child,
-              ),
+              offset: Offset(0, _dragOffsetNotifier.value),
+              child: child,
             ),
           ),
         );
@@ -902,27 +897,21 @@ class ExpressivePageRoute<T> extends PageRouteBuilder<T> {
               end: Offset.zero,
             ).animate(CurvedAnimation(parent: animation, curve: primaryCurve));
 
-            final scaleIn = Tween<double>(
-              begin: 0.985,
-              end: 1.0,
-            ).animate(CurvedAnimation(parent: animation, curve: primaryCurve));
-
             final secondarySlide = Tween<Offset>(
               begin: Offset.zero,
-              end: const Offset(-0.20, 0.0),
+              end: const Offset(-0.18, 0.0),
             ).animate(CurvedAnimation(
               parent: secondaryAnimation,
               curve: ExpressiveSprings.safeSpatial,
             ));
 
+            // Translação pura em GPU com RepaintBoundary (sem ScaleTransition que invalidaria
+            // o shapeCache das lentes Liquid Glass a cada frame da transição!)
             return SlideTransition(
               position: secondarySlide,
               child: SlideTransition(
                 position: slideIn,
-                child: ScaleTransition(
-                  scale: scaleIn,
-                  child: child,
-                ),
+                child: RepaintBoundary(child: child),
               ),
             );
           },

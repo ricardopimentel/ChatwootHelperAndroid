@@ -6,6 +6,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'core/constants/app_colors.dart';
 import 'core/constants/app_theme.dart';
 import 'core/services/notification_service.dart';
+import 'core/theme/app_liquid_glass.dart';
 import 'views/splash_screen.dart';
 
 @pragma('vm:entry-point')
@@ -23,6 +24,9 @@ void main() async {
   try {
     await initializeDateFormatting('pt_BR', null);
   } catch (_) {}
+
+  // Inicializa engine e shaders do Liquid Glass (iOS 26)
+  await AppLiquidGlass.init();
 
   // Inicializa o Firebase para Push Notifications em segundo plano
   try {

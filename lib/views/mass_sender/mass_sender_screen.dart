@@ -5,14 +5,22 @@ import 'dart:ui';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/motion/expressive_motion.dart';
+import '../../core/services/home_search_bridge.dart';
 import '../../core/services/mass_sender_bridge.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../services/chatwoot_service.dart';
+import '../../widgets/auto_hide_scroll_header.dart';
+import '../../widgets/frosted_modal_shell.dart';
+import '../../widgets/glass_option_popover.dart';
+import '../../widgets/liquid_segmented_control.dart';
 
 enum _QueueItemStatus { pending, processing, sent, error }
 
@@ -60,6 +68,8 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
     text: '{saudacao}, {nome}! Tudo bem? Entramos em contato a respeito do seu atendimento.',
   );
   final _scrollController = ScrollController();
+  final _headerController = ScrollHeaderVisibilityController();
+  final _inboxAnchorKey = GlobalKey();
 
   String? _selectedSourceLabel;
   bool _fromReminders = false;
@@ -96,13 +106,28 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onListScroll);
     _templateController.addListener(() {
       if (mounted) setState(() {});
     });
     _loadInitialData();
     _consumeBridgeTargets();
     MassSenderBridge.pendingTargetsNotifier.addListener(_consumeBridgeTargets);
+    HomeSearchBridge.massSenderPrimaryActionTick.addListener(_onExternalPrimaryActionRequest);
     NotificationService.listenToMassSenderAction(_handleNotificationAction);
+  }
+
+  void _onExternalPrimaryActionRequest() {
+    if (!mounted || _isSending) return;
+    if (HomeSearchBridge.massSenderInputMode.value == 1) {
+      _showAddManualContactDialog();
+    } else {
+      _pickCsvFile();
+    }
+  }
+
+  void _onListScroll() {
+    _headerController.handleScroll(_scrollController);
   }
 
   String? get _selectedInboxName {
@@ -205,8 +230,11 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
   void dispose() {
     NotificationService.listenToMassSenderAction(null);
     MassSenderBridge.pendingTargetsNotifier.removeListener(_consumeBridgeTargets);
+    HomeSearchBridge.massSenderPrimaryActionTick.removeListener(_onExternalPrimaryActionRequest);
+    _scrollController.removeListener(_onListScroll);
     _templateController.dispose();
     _scrollController.dispose();
+    _headerController.dispose();
     super.dispose();
   }
 
@@ -443,44 +471,129 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
   Future<void> _showAddManualContactDialog() async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
+    String? validationError;
 
-    final ok = await showExpressiveDialog<bool>(
+    final ok = await showExpressiveModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0F172A),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: Colors.white.withOpacity(0.18)),
-        ),
-        title: const Text('Adicionar Contato à Fila', style: TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              style: const TextStyle(color: Colors.white, fontSize: 13.5),
-              decoration: const InputDecoration(hintText: 'Nome do contato'),
+      barrierColor: Colors.black.withOpacity(0.30),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => FrostedModalShell(
+          icon: Icons.person_add_alt_1_rounded,
+          title: 'Adicionar Contato',
+          subtitle: 'Insira o nome e o telefone com DDD para a fila de disparo',
+          body: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (validationError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.45)),
+                    ),
+                    child: Text(
+                      validationError!,
+                      style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12),
+                    ),
+                  ),
+                ],
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.08),
+                    labelText: 'Nome do contato (opcional)',
+                    labelStyle: TextStyle(color: Colors.white.withOpacity(0.68), fontSize: 12.5),
+                    hintText: 'Ex: João Silva',
+                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.38), fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.person_outline_rounded, size: 18, color: Colors.white),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFF3A75A4), width: 1.2),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: phoneCtrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.phone,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  onChanged: (_) {
+                    if (validationError != null) {
+                      setModalState(() => validationError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.08),
+                    labelText: 'Telefone com DDD',
+                    labelStyle: TextStyle(color: Colors.white.withOpacity(0.68), fontSize: 12.5),
+                    hintText: 'Ex: 63 99999-0000 ou $_defaultCountryCode...',
+                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.38), fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.phone_outlined, size: 18, color: Colors.white),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFF3A75A4), width: 1.2),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: phoneCtrl,
-              keyboardType: TextInputType.phone,
-              style: const TextStyle(color: Colors.white, fontSize: 13.5),
-              decoration: const InputDecoration(hintText: 'Telefone com DDD (ex: 63999990000)'),
+          ),
+          footer: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.add_rounded, size: 19),
+              label: const Text(
+                'Adicionar à Fila',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF255784),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              onPressed: () {
+                final digits = phoneCtrl.text.trim().replaceAll(RegExp(r'\D'), '');
+                if (digits.length < 8) {
+                  setModalState(() => validationError = 'Digite um número de telefone válido com DDD.');
+                  return;
+                }
+                HapticFeedback.selectionClick();
+                Navigator.pop(ctx, true);
+              },
             ),
-          ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar', style: TextStyle(color: Color(0xFF94A3B8))),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF255784), foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Adicionar'),
-          ),
-        ],
       ),
     );
 
@@ -749,7 +862,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
         children: [
           SingleChildScrollView(
             controller: _scrollController,
-            padding: EdgeInsets.fromLTRB(14, topPadding + 80, 14, 125),
+            padding: EdgeInsets.fromLTRB(16, topPadding + 68, 16, 125),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -795,101 +908,32 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                     ),
                   ),
 
-                // 1. Caixa de Entrada para Envio
-                _buildSectionHeader('CANAL / CAIXA DE ENTRADA', Icons.inbox_outlined),
-                _buildFrostedCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.white.withOpacity(0.20), width: 0.8),
-                        ),
-                        child: const Icon(Icons.inbox_outlined, color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _isLoadingInboxes
-                            ? const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 12),
-                                child: Text('Carregando caixas...', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5)),
-                              )
-                            : DropdownButtonHideUnderline(
-                                child: DropdownButton<int>(
-                                  value: _selectedInboxId,
-                                  isExpanded: true,
-                                  dropdownColor: const Color(0xFF0F172A),
-                                  iconEnabledColor: Colors.white70,
-                                  style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                                  hint: const Text('Selecione uma caixa de entrada', style: TextStyle(color: Color(0xFF94A3B8))),
-                                  items: _inboxes.map((inbox) {
-                                    final id = inbox['id'] is int ? inbox['id'] as int : int.tryParse(inbox['id']?.toString() ?? '0') ?? 0;
-                                    final name = (inbox['name'] ?? 'Caixa #$id').toString();
-                                    return DropdownMenuItem<int>(
-                                      value: id,
-                                      child: Text(name, overflow: TextOverflow.ellipsis),
-                                    );
-                                  }).toList(),
-                                  onChanged: _isSending ? null : (val) => setState(() => _selectedInboxId = val),
-                                ),
-                              ),
-                      ),
-                      if (!_isSending)
-                        IconButton(
-                          icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 18),
-                          tooltip: 'Recarregar caixas',
-                          onPressed: _loadInboxes,
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 2. Importação de CSV / Origem dos Contatos
+                // 1. Caixa de Entrada para Envio (menu vidro flutuante limpo sem spinner nativo)
                 _buildSectionHeader(
-                  'ARQUIVO CSV DE CONTATOS',
-                  Icons.upload_file_rounded,
+                  'CANAL / CAIXA DE ENTRADA',
+                  Icons.inbox_outlined,
                   trailing: !_isSending
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            InkWell(
+                      ? ValueListenableBuilder<int>(
+                          valueListenable: HomeSearchBridge.massSenderInputMode,
+                          builder: (_, mode, __) {
+                            if (mode != 0) return const SizedBox.shrink();
+                            return InkWell(
                               onTap: _exportSampleCsv,
                               borderRadius: BorderRadius.circular(8),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.10),
+                                  color: Colors.white.withOpacity(0.08),
                                   borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
+                                  border: Border.all(color: Colors.white.withOpacity(0.16), width: 0.8),
                                 ),
                                 child: const Text(
                                   'Modelo CSV',
-                                  style: TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w600),
+                                  style: TextStyle(fontSize: 10.5, color: Colors.white70, fontWeight: FontWeight.w600),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            InkWell(
-                              onTap: _showAddManualContactDialog,
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.8),
-                                ),
-                                child: const Text(
-                                  '+ Manual',
-                                  style: TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ),
-                          ],
+                            );
+                          },
                         )
                       : null,
                 ),
@@ -897,90 +941,155 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: _isSending ? null : _pickCsvFile,
-                      borderRadius: BorderRadius.circular(18),
+                      key: _inboxAnchorKey,
+                      onTap: (_isSending || _isLoadingInboxes || _inboxes.isEmpty)
+                          ? null
+                          : () async {
+                              final options = _inboxes.map((inbox) {
+                                final id = inbox['id'] is int
+                                    ? inbox['id'] as int
+                                    : int.tryParse(inbox['id']?.toString() ?? '0') ?? 0;
+                                final name = (inbox['name'] ?? 'Caixa #$id').toString();
+                                return GlassPopoverOption<int>(
+                                  value: id,
+                                  label: name,
+                                  dotColor: const Color(0xFF34D399),
+                                );
+                              }).toList();
+                              final picked = await showGlassOptionPopover<int>(
+                                context: context,
+                                anchorKey: _inboxAnchorKey,
+                                selectedValue: _selectedInboxId,
+                                options: options,
+                              );
+                              if (picked != null && picked != _selectedInboxId && mounted) {
+                                setState(() => _selectedInboxId = picked);
+                              }
+                            },
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Column(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(11),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.10),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.9),
-                                ),
-                                child: Icon(
-                                  _fromReminders
-                                      ? Icons.bookmark_added_rounded
-                                      : (_queue.isNotEmpty ? Icons.table_chart_rounded : Icons.upload_file_rounded),
-                                  size: 26,
-                                  color: Colors.white,
-                                ),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.08),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.8),
                               ),
-                              const SizedBox(height: 10),
-                              Text(
-                                _selectedSourceLabel ?? 'Toque para selecionar o arquivo .CSV',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _queue.isNotEmpty
-                                    ? '${_queue.length} ${_queue.length == 1 ? 'contato pronto' : 'contatos prontos'} na fila'
-                                    : 'Colunas: Nome e Telefone (separados por vírgula ou ponto-e-vírgula)',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                              ),
-                              if (_queue.isNotEmpty && !_isSending) ...[
-                                const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 8,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      onPressed: _pickCsvFile,
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: Colors.white,
-                                        backgroundColor: Colors.white.withOpacity(0.08),
-                                        side: BorderSide(color: Colors.white.withOpacity(0.24)),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        minimumSize: const Size(0, 30),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                      ),
-                                      icon: const Icon(Icons.upload_file_rounded, size: 14),
-                                      label: const Text('Trocar CSV', style: TextStyle(fontSize: 11)),
+                              child: const Icon(Icons.all_inbox_rounded, color: Colors.white, size: 17),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: _isLoadingInboxes
+                                  ? const Text('Carregando caixas...', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13))
+                                  : Row(
+                                      children: [
+                                        if (_selectedInboxName != null) ...[
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFF34D399),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 7),
+                                        ],
+                                        Expanded(
+                                          child: Text(
+                                            _selectedInboxName ?? 'Selecione uma caixa de entrada',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: _selectedInboxName != null ? Colors.white : const Color(0xFF94A3B8),
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    OutlinedButton.icon(
-                                      onPressed: () => setState(() {
-                                        _queue = [];
-                                        _selectedSourceLabel = null;
-                                        _fromReminders = false;
-                                        _resetRunStats();
-                                      }),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFFF87171),
-                                        backgroundColor: Colors.white.withOpacity(0.06),
-                                        side: BorderSide(color: const Color(0xFFF87171).withOpacity(0.45)),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        minimumSize: const Size(0, 30),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                      ),
-                                      icon: const Icon(Icons.clear_rounded, size: 14),
-                                      label: const Text('Limpar fila', style: TextStyle(fontSize: 11)),
-                                    ),
-                                  ],
+                            ),
+                            Icon(Icons.unfold_more_rounded, color: Colors.white.withOpacity(0.55), size: 19),
+                            if (!_isSending) ...[
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: _loadInboxes,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(Icons.refresh_rounded, color: Colors.white.withOpacity(0.55), size: 17),
                                 ),
-                              ],
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 16),
+
+                // 2. Resumo compacto da lista carregada (botão único de subir CSV fica na bolha inferior)
+                if (_queue.isNotEmpty) ...[
+                  _buildFrostedCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF255784).withOpacity(0.35),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white.withOpacity(0.16), width: 0.8),
+                          ),
+                          child: Icon(
+                            _fromReminders ? Icons.bookmark_added_rounded : Icons.table_chart_rounded,
+                            size: 17,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _selectedSourceLabel ?? 'Contatos carregados',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                '${_queue.length} ${_queue.length == 1 ? 'contato pronto' : 'contatos prontos'} na fila',
+                                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!_isSending)
+                          TextButton.icon(
+                            onPressed: () => setState(() {
+                              _queue = [];
+                              _selectedSourceLabel = null;
+                              _fromReminders = false;
+                              _resetRunStats();
+                            }),
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFFF87171),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: const Icon(Icons.clear_rounded, size: 15),
+                            label: const Text('Limpar', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 // 3. Texto da Mensagem + Variáveis + Anexo Opcional + Prévia
                 _buildSectionHeader('TEXTO DA MENSAGEM', Icons.chat_bubble_outline_rounded),
@@ -1165,7 +1274,7 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                               max: 90,
                               divisions: 17,
                               activeColor: const Color(0xFF3A75A4),
-                              inactiveColor: Colors.white.withOpacity(0.18),
+                              inactiveColor: Colors.white.withOpacity(0.14),
                               onChanged: _isSending
                                   ? null
                                   : (values) => setState(() {
@@ -1200,9 +1309,8 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                         ),
                       ),
                       Divider(color: Colors.white.withOpacity(0.10), height: 1),
-                      SwitchListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                        secondary: Container(
+                      AppLiquidGlass.switchTile(
+                        leading: Container(
                           padding: const EdgeInsets.all(7),
                           decoration: BoxDecoration(
                             color: Colors.white.withOpacity(0.10),
@@ -1211,17 +1319,10 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                           ),
                           child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 18),
                         ),
-                        title: const Text(
-                          'Rodar em Segundo Plano',
-                          style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: const Text(
-                          'Notificação viva com barra de progresso e controles mesmo com o app minimizado',
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                        ),
+                        title: 'Rodar em Segundo Plano',
+                        subtitle: 'Notificação viva com barra de progresso e controles mesmo com o app minimizado',
+                        titleBold: true,
                         value: _runInBackground,
-                        activeColor: const Color(0xFF3A75A4),
-                        activeTrackColor: const Color(0xFF255784),
                         onChanged: _isSending ? null : (val) => setState(() => _runInBackground = val),
                       ),
                     ],
@@ -1264,8 +1365,8 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                           child: LinearProgressIndicator(
                             value: progress,
                             minHeight: 8,
-                            backgroundColor: Colors.white.withOpacity(0.14),
-                            valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                            backgroundColor: Colors.white.withOpacity(0.12),
+                            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF3A75A4)),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1325,6 +1426,8 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF255784),
                         foregroundColor: Colors.white,
+                        disabledBackgroundColor: Colors.white.withOpacity(0.10),
+                        disabledForegroundColor: Colors.white.withOpacity(0.38),
                         elevation: 0,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
@@ -1466,45 +1569,67 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
             ),
           ),
 
-          // Cabeçalho Glassmorphic Translúcido Flutuante
+          // 2a. Fundo OLED superior fixo (mantém o título sempre legível)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
-                  padding: EdgeInsets.only(top: topPadding + 8, bottom: 12),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.white.withOpacity(0.14),
-                        Colors.white.withOpacity(0.04),
-                      ],
-                    ),
-                    border: Border(
-                      bottom: BorderSide(color: Colors.white.withOpacity(0.18), width: 0.8),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.18),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
+            child: PinnedHeaderTopFade(
+              expandedHeight: topPadding + 78,
+              collapsedHeight: topPadding + 78,
+            ),
+          ),
+
+          // 2b. Cabeçalho iOS 26 FIXO (agrupado em LiquidGlassBatch)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LiquidGlassBatch(
+              child: Padding(
+                padding: EdgeInsets.only(top: topPadding + 6, bottom: 10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      ValueListenableBuilder<bool>(
+                        valueListenable: _headerController.isScrolled,
+                        builder: (_, isScrolled, __) => AnimatedDefaultTextStyle(
+                          duration: ExpressiveSprings.fastSpatialDuration,
+                          curve: ExpressiveSprings.fastSpatial,
+                          style: TextStyle(
+                            fontSize: isScrolled ? 21.0 : 28.0,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: isScrolled ? -0.3 : -0.7,
+                            color: Colors.white,
+                          ),
+                          child: const Text('Disparos'),
+                        ),
                       ),
-                    ],
-                  ),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: Text(
-                      'Disparos',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
-                    ),
-                  ),
+                    const Spacer(),
+                    if (!_isSending)
+                      SizedBox(
+                        width: 148,
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: HomeSearchBridge.massSenderInputMode,
+                          builder: (_, mode, __) => LiquidSegmentedControl(
+                            height: 34,
+                            selectedIndex: mode,
+                            onChanged: (idx) {
+                              HomeSearchBridge.massSenderInputMode.value = idx;
+                            },
+                            items: const [
+                              LiquidSegmentItem(label: 'CSV'),
+                              LiquidSegmentItem(label: 'Manual'),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+            ),
             ),
           ),
         ],
@@ -1591,39 +1716,19 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
     required Widget child,
     EdgeInsetsGeometry? padding,
     Color? borderColor,
-    double borderWidth = 1.0,
+    double borderWidth = 0.8,
   }) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.18),
-                const Color(0xFF0F172A).withOpacity(0.48),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: borderColor ?? Colors.white.withOpacity(0.24),
-              width: borderWidth,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.20),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: child,
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF14171F),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: borderColor ?? Colors.white.withOpacity(0.08),
+          width: borderWidth,
         ),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: padding != null ? Padding(padding: padding, child: child) : child,
     );
   }
 
@@ -1632,15 +1737,15 @@ class _MassSenderScreenState extends State<MassSenderScreen> {
       padding: const EdgeInsets.only(left: 6, right: 2, bottom: 8, top: 4),
       child: Row(
         children: [
-          Icon(icon, size: 13, color: Colors.white.withOpacity(0.60)),
+          Icon(icon, size: 13, color: Colors.white.withOpacity(0.48)),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
               title,
               style: TextStyle(
                 fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Colors.white.withOpacity(0.55),
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withOpacity(0.45),
                 letterSpacing: 0.6,
               ),
             ),

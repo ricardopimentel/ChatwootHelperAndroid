@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../core/motion/expressive_motion.dart';
 import '../core/storage/storage_service.dart';
+import '../core/theme/app_liquid_glass.dart';
 import '../models/contact.dart';
 import '../models/reminder.dart';
 import '../services/chatwoot_service.dart';
@@ -504,12 +505,9 @@ class _ReminderEditorSheetState extends State<ReminderEditorSheet> {
                 ),
                 child: Row(
                   children: [
-                    Checkbox(
+                    AppLiquidGlass.checkbox(
                       value: _enableAlarm,
-                      activeColor: const Color(0xFF255784),
-                      side: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.4),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                      onChanged: (v) => setState(() => _enableAlarm = v == true),
+                      onChanged: (v) => setState(() => _enableAlarm = v),
                     ),
                     const Expanded(
                       child: Column(
@@ -910,11 +908,8 @@ class _ContactRemindersSheetState extends State<ContactRemindersSheet> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Checkbox(
+                            AppLiquidGlass.checkbox(
                               value: item.isCompleted,
-                              activeColor: const Color(0xFF255784),
-                              side: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
                               onChanged: (_) async {
                                 await ReminderService.toggleReminder(item);
                                 _load();

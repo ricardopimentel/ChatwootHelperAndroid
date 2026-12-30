@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/motion/expressive_motion.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../core/storage/messages_cache_service.dart';
 import '../../core/storage/conversations_cache_service.dart';
 import '../../core/utils/media_compress_service.dart';
@@ -30,6 +32,7 @@ import '../../widgets/audio_player_widget.dart';
 import '../../widgets/emoji_picker_panel.dart';
 import '../../widgets/forward_message_modal.dart';
 import '../../widgets/frosted_modal_shell.dart';
+import '../../widgets/liquid_segmented_control.dart';
 import '../../widgets/media_viewer_dialog.dart';
 import '../../widgets/reminder_editor_sheet.dart';
 import '../../widgets/video_player_widget.dart';
@@ -275,6 +278,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   late final FormattedMentionTextEditingController _messageController;
   final _scrollController = ScrollController();
   final _messageFocusNode = FocusNode();
+  final ValueNotifier<bool> _optionsMenuOpen = ValueNotifier<bool>(false);
+  final GlobalKey _optionsMenuKey = GlobalKey();
+  final GlobalKey _optionsButtonKey = GlobalKey();
   final List<Map<String, dynamic>> _activeMentionedAgents = [];
 
   List<Message> _messages = [];
@@ -468,6 +474,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _messageController.dispose();
     _messageFocusNode.dispose();
     _scrollController.dispose();
+    _optionsMenuOpen.dispose();
     super.dispose();
   }
 
@@ -820,11 +827,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       ),
     );
     if (editResult != null && mounted) {
+      await FileImage(File(file.path!)).evict();
+      await FileImage(editResult.file).evict();
       final newPlatformFile = PlatformFile(
         path: editResult.file.path,
         name: p.basename(editResult.file.path),
         size: await editResult.file.length(),
       );
+      if (!mounted) return;
       setState(() {
         _pendingAttachments[index] = newPlatformFile;
         if (editResult.caption.isNotEmpty) {
@@ -1303,76 +1313,31 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _openOptionsMenu() {
-    showExpressiveAnchoredMenu<void>(
-      context: context,
-      alignment: Alignment.topRight,
-      margin: const EdgeInsets.only(top: 52, right: 12),
-      barrierLabel: 'Mais opções',
-      barrierColor: Colors.black.withOpacity(0.28),
-      builder: (ctx) => ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            width: 236,
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.14),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.28),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ExpressiveStaggerItem(
-                    index: 0,
-                    child: _buildTelegramMenuItem(
-                      icon: Icons.alarm_add_rounded,
-                      label: 'Lembretes do Contato',
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        ContactRemindersSheet.show(context, widget.conversation.contact);
-                      },
-                    ),
-                  ),
-                  ExpressiveStaggerItem(
-                    index: 1,
-                    child: _buildTelegramMenuItem(
-                      icon: Icons.person_add_alt_1_rounded,
-                      label: 'Atribuir Atendente',
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _openAssignAgentDialog();
-                      },
-                    ),
-                  ),
-                  ExpressiveStaggerItem(
-                    index: 2,
-                    child: _buildTelegramMenuItem(
-                      icon: Icons.info_outline_rounded,
-                      label: 'Informações do Contato',
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _openContactInfoModal();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    HapticFeedback.selectionClick();
+    _optionsMenuOpen.value = !_optionsMenuOpen.value;
+  }
+
+  void _closeOptionsMenu() {
+    if (_optionsMenuOpen.value) {
+      _optionsMenuOpen.value = false;
+    }
+  }
+
+  bool _isPointInsideKey(GlobalKey key, Offset globalPos) {
+    final ro = key.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.hasSize) return false;
+    final rect = ro.localToGlobal(Offset.zero) & ro.size;
+    return rect.contains(globalPos);
+  }
+
+  void _handleOutsideMenuPointerDown(PointerDownEvent event) {
+    if (!_optionsMenuOpen.value) return;
+    final pos = event.position;
+    if (_isPointInsideKey(_optionsMenuKey, pos) || _isPointInsideKey(_optionsButtonKey, pos)) {
+      return;
+    }
+    // Fecha o menu sem bloquear o toque/rolagem na conversa abaixo
+    _optionsMenuOpen.value = false;
   }
 
   Widget _buildTelegramMenuItem({
@@ -1909,15 +1874,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _openGeminiDialog() {
+    HapticFeedback.lightImpact();
     showExpressiveModalBottomSheet<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.30),
       builder: (ctx) => _GeminiAssistantModal(
         conversationId: widget.conversation.id,
+        contactName: widget.conversation.contact.name,
+        initialDraft: _messageController.text,
         messages: _messages,
         onSuggestionSelected: (suggestion) {
           setState(() {
             _messageController.text = suggestion;
+            _messageController.selection = TextSelection.collapsed(
+              offset: suggestion.length,
+            );
           });
           _scrollToBottom();
         },
@@ -1946,15 +1917,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF070C18),
       resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          // 1. Mensagens da Conversa (fluem suavemente por trás das ilhas flutuantes)
+      body: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _handleOutsideMenuPointerDown,
+        child: Stack(
+          children: [
+          // 1. Mensagens da Conversa isoladas em RepaintBoundary para 120 FPS
           Positioned.fill(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
-                : _messages.isEmpty
-                    ? const Center(child: Text('Nenhuma mensagem encontrada.', style: TextStyle(color: Color(0xFF64748B))))
-                    : ListView.builder(
+            child: RepaintBoundary(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
+                  : _messages.isEmpty
+                      ? const Center(child: Text('Nenhuma mensagem encontrada.', style: TextStyle(color: Color(0xFF64748B))))
+                      : ListView.builder(
                         controller: _scrollController,
                         padding: EdgeInsets.fromLTRB(10, headerHeight + 10, 10, bottomPadding),
                         itemCount: _messages.length,
@@ -2029,14 +2004,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                           );
                         },
                       ),
+            ),
           ),
 
-          // Fade na extremidade superior (suaviza apenas quando as mensagens saem pelo topo/status bar)
+          // Fade escuro sutil no topo (deixa as cores das mensagens vivas para a refração Liquid Glass)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: topPadding + 14,
+            height: topPadding + 98,
             child: IgnorePointer(
               child: Container(
                 decoration: const BoxDecoration(
@@ -2044,11 +2020,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0xFF070C18),
-                      Color(0xDD070C18),
+                      Color(0xBD070C18),
+                      Color(0x5C070C18),
+                      Color(0x1C070C18),
                       Colors.transparent,
                     ],
-                    stops: [0.0, 0.65, 1.0],
+                    stops: [0.0, 0.45, 0.76, 1.0],
                   ),
                 ),
               ),
@@ -2079,12 +2056,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             ),
           ),
 
-          // 2. Header Superior Modular (Ilhas e Círculos Flutuantes iOS com animação Liquid Glass)
+          // 2. Header Superior Modular agrupado em LiquidGlassBatch (1 única leitura de fundo para as 5 pílulas)
           Positioned(
             top: topPadding + 6,
             left: 10,
             right: 10,
-            child: AnimatedSwitcher(
+            child: LiquidGlassBatch(
+              child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 280),
               switchInCurve: Curves.easeOutBack,
               switchOutCurve: Curves.easeInCubic,
@@ -2106,6 +2084,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                       key: const ValueKey('standard_header'),
                       child: _buildStandardHeader(contact, initials),
                     ),
+              ),
             ),
           ),
 
@@ -2130,62 +2109,47 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               child: (_selectedMessageIds.length == 1 && _selectedMessage != null)
                   ? Center(
                       key: ValueKey('reaction_bar_${_selectedMessage!.id}'),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(30),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Colors.white.withOpacity(0.18),
-                                  const Color(0xFF0F172A).withOpacity(0.48),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(30),
-                              border: Border.all(color: Colors.white.withOpacity(0.24)),
-                              boxShadow: [
-                                BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 20, offset: const Offset(0, 4)),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (final emoji in ['👍', '❤️', '😂', '😮', '😢', '🙏', '😍'])
-                                  GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.lightImpact();
-                                      _reactToMessage(_selectedMessage!, emoji);
-                                    },
-                                    behavior: HitTestBehavior.opaque,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                      child: Text(emoji, style: const TextStyle(fontSize: 24)),
-                                    ),
-                                  ),
-                                const SizedBox(width: 4),
+                      child: AppLiquidGlass.pill(
+                        cornerRadius: 30,
+                        blur: 1.8,
+                        color: const Color(0x1E0F172A),
+                        interactiveTouch: true,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final emoji in ['👍', '❤️', '😂', '😮', '😢', '🙏', '😍'])
                                 GestureDetector(
                                   onTap: () {
-                                    setState(() {
-                                      _showActionToolbar = true;
-                                      _showEmojiPicker = true;
-                                    });
+                                    HapticFeedback.lightImpact();
+                                    _reactToMessage(_selectedMessage!, emoji);
                                   },
-                                  child: Container(
-                                    width: 32,
-                                    height: 32,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.12),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                    child: Text(emoji, style: const TextStyle(fontSize: 24)),
                                   ),
                                 ),
-                              ],
-                            ),
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    _showActionToolbar = true;
+                                    _showEmojiPicker = true;
+                                  });
+                                },
+                                child: Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.12),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -2194,7 +2158,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             ),
           ),
 
-          // 4. Barra Inferior Completa (Ilha Flutuante iOS)
+          // 4. Barra Inferior Completa (Ilha Flutuante Liquid Glass iOS 26)
           Positioned(
             bottom: MediaQuery.of(context).viewInsets.bottom > 0
                 ? MediaQuery.of(context).viewInsets.bottom + 6
@@ -2203,61 +2167,29 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                     : 10.0),
             left: 10,
             right: 10,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.white.withOpacity(0.16),
-                        Colors.white.withOpacity(0.06),
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.22), blurRadius: 18, offset: const Offset(0, 4)),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Autocomplete de Menção de Atendentes (@)
-                      if (_showMentionPicker)
-                        _buildAgentMentionPicker(),
+            child: AppLiquidGlass.pill(
+              cornerRadius: 28,
+              blur: 2.2,
+              refractionIndex: 1.30,
+              refractionWidth: 22.0,
+              dispersion: 2.4,
+              color: const Color(0x200B1120),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Autocomplete de Menção de Atendentes (@)
+                  if (_showMentionPicker)
+                    _buildAgentMentionPicker(),
 
-                      // Barra de Gravação de Voz ativa estilo Frosted Glass e Ondas Sonoras
-                      if (_isRecordingAudio)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    Colors.white.withOpacity(0.18),
-                                    const Color(0xFF0F172A).withOpacity(0.48),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.0),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.20),
-                                    blurRadius: 16,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
+                  // Barra de Gravação de Voz ativa dentro da ilha Liquid Glass
+                  if (_isRecordingAudio)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.06),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Row(
                                 children: [
                                   Container(
                                     width: 10,
@@ -2323,8 +2255,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                 ],
                               ),
                             ),
-                          ),
-                        ),
 
                       // Barra de Resposta Citada / Edição com animação Liquid Glass
                       AnimatedSize(
@@ -2431,47 +2361,88 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                             itemCount: _pendingAttachments.length,
                             itemBuilder: (ctx, idx) {
                               final file = _pendingAttachments[idx];
-                              final isImg = ['png', 'jpg', 'jpeg', 'webp', 'gif'].contains(file.extension?.toLowerCase());
+                              final ext = (file.extension ?? p.extension(file.path ?? ''))
+                                  .replaceAll('.', '')
+                                  .toLowerCase();
+                              final isImg = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'heic'].contains(ext);
 
-                              return Container(
-                                margin: const EdgeInsets.only(right: 8),
-                                padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E293B),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: const Color(0xFF334155)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isImg ? Icons.image_rounded : Icons.insert_drive_file_rounded,
-                                      size: 16,
-                                      color: const Color(0xFF38BDF8),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 120),
-                                      child: Text(
-                                        file.name,
-                                        style: const TextStyle(fontSize: 11, color: Colors.white),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                              return GestureDetector(
+                                onTap: (isImg && file.path != null)
+                                    ? () => _openImageEditorForPending(idx)
+                                    : null,
+                                child: Container(
+                                  margin: const EdgeInsets.only(right: 8),
+                                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E293B),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFF334155)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (isImg && file.path != null)
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(6),
+                                          child: Image.file(
+                                            File(file.path!),
+                                            width: 28,
+                                            height: 28,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => const Icon(
+                                              Icons.image_rounded,
+                                              size: 16,
+                                              color: Color(0xFF38BDF8),
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Icon(
+                                          isImg ? Icons.image_rounded : Icons.insert_drive_file_rounded,
+                                          size: 16,
+                                          color: const Color(0xFF38BDF8),
+                                        ),
+                                      const SizedBox(width: 6),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(maxWidth: 115),
+                                        child: Text(
+                                          file.name,
+                                          style: const TextStyle(fontSize: 11, color: Colors.white),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
-                                    ),
-                                    if (isImg && file.path != null) ...[
-                                      const SizedBox(width: 4),
+                                      if (isImg && file.path != null) ...[
+                                        const SizedBox(width: 6),
+                                        GestureDetector(
+                                          onTap: () => _openImageEditorForPending(idx),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF255784),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: const Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.edit_rounded, size: 12, color: Colors.white),
+                                                SizedBox(width: 3),
+                                                Text(
+                                                  'Editar',
+                                                  style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(width: 6),
                                       GestureDetector(
-                                        onTap: () => _openImageEditorForPending(idx),
-                                        child: const Icon(Icons.edit_rounded, size: 15, color: Color(0xFF38BDF8)),
+                                        onTap: () => _removeAttachment(idx),
+                                        child: const Icon(Icons.close_rounded, size: 15, color: Color(0xFFEF4444)),
                                       ),
                                     ],
-                                    const SizedBox(width: 4),
-                                    GestureDetector(
-                                      onTap: () => _removeAttachment(idx),
-                                      child: const Icon(Icons.close_rounded, size: 15, color: Color(0xFFEF4444)),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               );
                             },
@@ -2856,9 +2827,61 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   ),
                 ),
               ),
+
+          // Menu ⋮ não-bloqueante (120 FPS sem Opacity em LiquidGlassLens e sem travar a tela abaixo)
+          Positioned(
+            top: topPadding + 52,
+            right: 12,
+            child: _ChatOptionsMenuOverlay(
+              openListenable: _optionsMenuOpen,
+              menuKey: _optionsMenuKey,
+              child: AppLiquidGlass.pill(
+                cornerRadius: 20,
+                blur: 2.0,
+                color: const Color(0x52101826),
+                child: SizedBox(
+                  width: 232,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildTelegramMenuItem(
+                            icon: Icons.alarm_add_rounded,
+                            label: 'Lembretes do Contato',
+                            onTap: () {
+                              _closeOptionsMenu();
+                              ContactRemindersSheet.show(context, widget.conversation.contact);
+                            },
+                          ),
+                          _buildTelegramMenuItem(
+                            icon: Icons.person_add_alt_1_rounded,
+                            label: 'Atribuir Atendente',
+                            onTap: () {
+                              _closeOptionsMenu();
+                              _openAssignAgentDialog();
+                            },
+                          ),
+                          _buildTelegramMenuItem(
+                            icon: Icons.info_outline_rounded,
+                            label: 'Informações do Contato',
+                            onTap: () {
+                              _closeOptionsMenu();
+                              _openContactInfoModal();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -2870,34 +2893,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     Border? border,
     Color? backgroundColor,
   }) {
-    return ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: AppLiquidGlass.pill(
+        cornerRadius: 21,
+        blur: 3.2,
+        refractionIndex: 1.34,
+        refractionWidth: 16.0,
+        dispersion: 2.0,
+        interactiveTouch: true,
+        withShadow: false,
+        color: backgroundColor ?? const Color(0x6E0F172A),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            child: Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withOpacity(0.18),
-                    Colors.white.withOpacity(0.06),
-                  ],
-                ),
-                border: border ?? Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                boxShadow: [
-                  BoxShadow(color: Colors.black.withOpacity(0.20), blurRadius: 12, offset: const Offset(0, 3)),
-                ],
-              ),
-              child: Center(
-                child: tooltip != null ? Tooltip(message: tooltip, child: icon) : icon,
-              ),
+            customBorder: const CircleBorder(),
+            child: Center(
+              child: tooltip != null ? Tooltip(message: tooltip, child: icon) : icon,
             ),
           ),
         ),
@@ -2921,85 +2935,92 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             ),
             const SizedBox(width: 8),
 
-            // Pílula Central Flutuante: Apenas o Contato (Avatar Sangrado Estilo Telegram + Nome + Telefone)
+            // Pílula Central Flutuante: Apenas o Contato (Liquid Glass Cristalino iOS 26)
             Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Colors.white.withOpacity(0.16),
-                          Colors.white.withOpacity(0.06),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.20), blurRadius: 14, offset: const Offset(0, 4)),
-                      ],
-                    ),
-                    child: GestureDetector(
-                      onTap: _openContactInfoModal,
-                      behavior: HitTestBehavior.opaque,
-                      child: Row(
-                        children: [
-                          // Foto de Perfil / Avatar ocupando 100% da altura sem margem lateral
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Color(0xFF2563EB),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
-                                ? CachedNetworkImage(
-                                    imageUrl: contact.thumbnail!,
-                                    fit: BoxFit.cover,
-                                    width: 44,
-                                    height: 44,
-                                    placeholder: (_, __) => Center(
-                                      child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
-                                    ),
-                                    errorWidget: (_, __, ___) => Center(
-                                      child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
-                                    ),
-                                  )
-                                : Center(
+              child: SizedBox(
+                height: 44,
+                child: AppLiquidGlass.pill(
+                  cornerRadius: 22,
+                  blur: 3.6,
+                  refractionIndex: 1.32,
+                  refractionWidth: 18.0,
+                  dispersion: 2.0,
+                  interactiveTouch: true,
+                  withShadow: false,
+                  color: const Color(0x780F172A),
+                  child: GestureDetector(
+                    onTap: _openContactInfoModal,
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
+                      children: [
+                        // Foto de Perfil / Avatar ocupando 100% da altura sem margem lateral
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color(0xFF255784),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
+                              ? CachedNetworkImage(
+                                  imageUrl: contact.thumbnail!,
+                                  fit: BoxFit.cover,
+                                  width: 44,
+                                  height: 44,
+                                  memCacheWidth: 132,
+                                  memCacheHeight: 132,
+                                  fadeInDuration: Duration.zero,
+                                  fadeOutDuration: Duration.zero,
+                                  placeholder: (_, __) => Center(
                                     child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
                                   ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
+                                  errorWidget: (_, __, ___) => Center(
+                                    child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
+                                  ),
+                                )
+                              : Center(
+                                  child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
+                                ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _currentContactName,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  shadows: [
+                                    Shadow(color: Color(0xAA000000), blurRadius: 5, offset: Offset(0, 1)),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (contact.phoneNumber != null && contact.phoneNumber!.isNotEmpty)
                                 Text(
-                                  _currentContactName,
-                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
+                                  contact.phoneNumber!,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: Color(0xFFE2E8F0),
+                                    height: 1.15,
+                                    shadows: [
+                                      Shadow(color: Color(0xAA000000), blurRadius: 4, offset: Offset(0, 1)),
+                                    ],
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                if (contact.phoneNumber != null && contact.phoneNumber!.isNotEmpty)
-                                  Text(
-                                    contact.phoneNumber!,
-                                    style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), height: 1.15),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                              ],
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                     ),
                   ),
                 ),
@@ -3014,48 +3035,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 color: _currentStatus == 'resolved' ? AppColors.warning : const Color(0xFF10B981),
                 size: 21,
               ),
-              border: Border.all(
-                color: _currentStatus == 'resolved' ? AppColors.warning.withOpacity(0.4) : const Color(0xFF10B981).withOpacity(0.4),
-                width: 1.0,
-              ),
               onTap: _confirmToggleStatus,
               tooltip: _currentStatus == 'resolved' ? 'Reabrir Conversa' : 'Finalizar Atendimento',
             ),
             const SizedBox(width: 6),
 
-            // Botão Circular 2: Três Pontinhos (Menu de Outras Opções: Atribuir Atendente & Informações)
-            ClipOval(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Colors.white.withOpacity(0.18),
-                          Colors.white.withOpacity(0.06),
-                        ],
-                      ),
-                      border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.20), blurRadius: 12, offset: const Offset(0, 3)),
-                      ],
-                    ),
-                    child: IconButton(
-                      icon: const Icon(Icons.more_vert_rounded, color: Colors.white, size: 21),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      tooltip: 'Mais opções',
-                      onPressed: _openOptionsMenu,
-                    ),
-                  ),
-                ),
+            // Botão Circular 2: Três Pontinhos (Menu de Outras Opções)
+            KeyedSubtree(
+              key: _optionsButtonKey,
+              child: _buildHeaderCircleButton(
+                icon: const Icon(Icons.more_vert_rounded, color: Colors.white, size: 21),
+                onTap: _openOptionsMenu,
+                tooltip: 'Mais opções',
               ),
             ),
           ],
@@ -3073,80 +3064,68 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   .toList();
               final hasReminder = contactReminders.isNotEmpty;
 
-              return ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3.5),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Colors.white.withOpacity(0.16),
-                          Colors.white.withOpacity(0.06),
-                        ],
+              return AppLiquidGlass.pill(
+                cornerRadius: 16,
+                blur: 3.2,
+                refractionIndex: 1.32,
+                refractionWidth: 14.0,
+                dispersion: 2.0,
+                withShadow: false,
+                color: const Color(0x700F172A),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Chip da Caixa de Entrada
+                      const Icon(Icons.inbox_outlined, size: 12, color: Color(0xFF34D399)),
+                      const SizedBox(width: 4),
+                      Text(
+                        widget.conversation.inboxName ?? 'VESTIBULAR',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF34D399)),
                       ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.9),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2)),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Chip da Caixa de Entrada
-                        const Icon(Icons.inbox_outlined, size: 12, color: Color(0xFF34D399)),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.conversation.inboxName ?? 'VESTIBULAR',
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF34D399)),
-                        ),
 
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Text('•', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                      ),
+
+                      // Chip do Atendente
+                      const Icon(Icons.person_outline_rounded, size: 12, color: Color(0xFFA78BFA)),
+                      const SizedBox(width: 4),
+                      Text(
+                        _currentAssigneeName ?? 'Não atribuído',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFFA78BFA)),
+                      ),
+
+                      // Rótulo de Lembrete (quando o contato possui lembretes associados)
+                      if (hasReminder) ...[
                         const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 6),
                           child: Text('•', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                         ),
-
-                        // Chip do Atendente
-                        const Icon(Icons.person_outline_rounded, size: 12, color: Color(0xFFA78BFA)),
-                        const SizedBox(width: 4),
-                        Text(
-                          _currentAssigneeName ?? 'Não atribuído',
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFFA78BFA)),
-                        ),
-
-                        // Rótulo de Lembrete (quando o contato possui lembretes associados)
-                        if (hasReminder) ...[
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 6),
-                            child: Text('•', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
-                          ),
-                          GestureDetector(
-                            onTap: () => ContactRemindersSheet.show(context, contact),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.bookmark_rounded, size: 12, color: Color(0xFF38BDF8)),
-                                const SizedBox(width: 3),
-                                Text(
-                                  contactReminders.length > 1
-                                      ? 'Lembretes (${contactReminders.length})'
-                                      : 'Lembrete',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF38BDF8),
-                                  ),
+                        GestureDetector(
+                          onTap: () => ContactRemindersSheet.show(context, contact),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.bookmark_rounded, size: 12, color: Color(0xFF38BDF8)),
+                              const SizedBox(width: 3),
+                              Text(
+                                contactReminders.length > 1
+                                    ? 'Lembretes (${contactReminders.length})'
+                                    : 'Lembrete',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF38BDF8),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               );
@@ -3162,28 +3141,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final isSingle = count == 1;
     final firstMsg = _selectedMessage;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          height: 46,
+    return SizedBox(
+      height: 46,
+      child: AppLiquidGlass.pill(
+        cornerRadius: 23,
+        blur: 2.2,
+        color: const Color(0x240F172A),
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withOpacity(0.18),
-                const Color(0xFF0F172A).withOpacity(0.48),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 20, offset: const Offset(0, 4)),
-            ],
-          ),
           child: Row(
             children: [
               IconButton(
@@ -4703,29 +4668,13 @@ class _AssignAgentDialogState extends State<_AssignAgentDialog> {
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Colors.white.withOpacity(0.18),
-                  const Color(0xFF0F172A).withOpacity(0.48),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withOpacity(0.24), width: 1.0),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 24, offset: const Offset(0, 6)),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+      child: AppLiquidGlass.modal(
+        cornerRadius: 24,
+        child: Container(
+          color: Colors.white.withOpacity(0.10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
                   child: Row(
@@ -4814,19 +4763,22 @@ class _AssignAgentDialogState extends State<_AssignAgentDialog> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 
-/// Assistente IA Gemini
+/// Assistente IA Gemini (Corrigir texto atual + Compor resposta a partir de instrução)
 class _GeminiAssistantModal extends StatefulWidget {
   final int conversationId;
+  final String contactName;
+  final String initialDraft;
   final List<Message> messages;
   final Function(String suggestion) onSuggestionSelected;
 
   const _GeminiAssistantModal({
     required this.conversationId,
+    required this.contactName,
+    required this.initialDraft,
     required this.messages,
     required this.onSuggestionSelected,
   });
@@ -4836,77 +4788,295 @@ class _GeminiAssistantModal extends StatefulWidget {
 }
 
 class _GeminiAssistantModalState extends State<_GeminiAssistantModal> {
-  bool _isLoading = false;
-  String _response = '';
+  // 0 = Corrigir texto digitado, 1 = Compor resposta com instrução
+  late int _selectedTab;
+  late final TextEditingController _instructionController;
+  final FocusNode _instructionFocusNode = FocusNode();
 
-  Future<void> _generate(String action) async {
+  bool _isLoading = false;
+  bool _includeContext = true;
+  String? _correctedResult;
+  String? _composedResult;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    final hasDraft = widget.initialDraft.trim().isNotEmpty;
+    _selectedTab = hasDraft ? 0 : 1;
+    _instructionController = TextEditingController();
+
+    if (!hasDraft) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _instructionFocusNode.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _instructionController.dispose();
+    _instructionFocusNode.dispose();
+    super.dispose();
+  }
+
+  String? get _activeResult => _selectedTab == 0 ? _correctedResult : _composedResult;
+
+  Future<void> _runCorrect() async {
+    final draft = widget.initialDraft.trim();
+    if (draft.isEmpty) {
+      setState(() {
+        _errorMessage = 'Digite uma mensagem no campo de texto antes de corrigir com IA.';
+      });
+      return;
+    }
+
+    HapticFeedback.lightImpact();
     setState(() {
       _isLoading = true;
-      _response = '';
+      _errorMessage = null;
     });
 
-    final prompt = 'Aja como assistente de atendimento. Analise o contexto e gere $action.';
-    final res = await GeminiService.generateReply(prompt: prompt);
+    final result = await GeminiService.correctText(draft);
+    if (!mounted) return;
 
     setState(() {
       _isLoading = false;
-      _response = res ?? 'Não foi possível gerar a resposta.';
+      if (result.isSuccess) {
+        _correctedResult = result.text;
+        _errorMessage = null;
+      } else {
+        _errorMessage = result.error ?? 'Não foi possível corrigir o texto.';
+      }
     });
+  }
+
+  Future<void> _runCompose() async {
+    final instruction = _instructionController.text.trim();
+    if (instruction.isEmpty) {
+      setState(() {
+        _errorMessage = 'Informe como deseja que a IA escreva a resposta.';
+      });
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    HapticFeedback.lightImpact();
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    final result = await GeminiService.composeReply(
+      instruction: instruction,
+      recentMessages: widget.messages,
+      contactName: widget.contactName,
+      includeContext: _includeContext,
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _isLoading = false;
+      if (result.isSuccess) {
+        _composedResult = result.text;
+        _errorMessage = null;
+      } else {
+        _errorMessage = result.error ?? 'Não foi possível compor a resposta.';
+      }
+    });
+  }
+
+  void _applyActiveResult() {
+    final text = _activeResult;
+    if (text == null || text.trim().isEmpty) return;
+    HapticFeedback.mediumImpact();
+    widget.onSuggestionSelected(text.trim());
+    Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
+    final hasDraft = widget.initialDraft.trim().isNotEmpty;
+    final activeResult = _activeResult;
+    final hasResult = activeResult != null && activeResult.trim().isNotEmpty && !_isLoading;
+    final screenH = MediaQuery.of(context).size.height;
+
     return FrostedModalShell(
       icon: Icons.auto_awesome_rounded,
       title: 'Assistente IA',
-      subtitle: 'Resuma o atendimento ou gere uma sugestão',
-      height: MediaQuery.of(context).size.height * 0.70,
-      expandBody: true,
+      subtitle: _selectedTab == 0
+          ? 'Corrige ortografia, clareza e tom profissional'
+          : 'Descreva o que deseja responder ao cliente',
+      maxHeight: screenH * 0.82,
       headerExtra: Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-        child: Row(
+        child: LiquidSegmentedControl(
+          items: const [
+            LiquidSegmentItem(label: 'Corrigir'),
+            LiquidSegmentItem(label: 'Compor'),
+          ],
+          selectedIndex: _selectedTab,
+          onChanged: (idx) {
+            if (_isLoading) return;
+            setState(() {
+              _selectedTab = idx;
+              _errorMessage = null;
+            });
+            if (idx == 1) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && (_composedResult == null || _composedResult!.isEmpty)) {
+                  _instructionFocusNode.requestFocus();
+                }
+              });
+            } else {
+              FocusScope.of(context).unfocus();
+            }
+          },
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _buildActionButton(
-              Icons.summarize_outlined,
-              'Resumir',
-              () => _generate('um resumo curto e objetivo do atendimento'),
-            ),
-            const SizedBox(width: 8),
-            _buildActionButton(
-              Icons.auto_fix_high_rounded,
-              'Sugerir Resposta',
-              () => _generate('uma sugestão de resposta profissional e acolhedora'),
-            ),
+            if (_selectedTab == 0)
+              _buildCorrectTab(hasDraft)
+            else
+              _buildComposeTab(),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444).withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFFEF4444).withOpacity(0.45),
+                    width: 0.9,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.error_outline_rounded, color: Color(0xFFFCA5A5), size: 18),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: const TextStyle(
+                          color: Color(0xFFFECACA),
+                          fontSize: 12.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (_isLoading) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.22),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.9),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.3),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      _selectedTab == 0
+                          ? 'Corrigindo e aprimorando seu texto...'
+                          : 'Escrevendo resposta com IA...',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.82),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (hasResult) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.26),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: const Color(0xFF3A75A4).withOpacity(0.70),
+                    width: 1.0,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_awesome_rounded, size: 14, color: Color(0xFF93C5FD)),
+                        const SizedBox(width: 6),
+                        Text(
+                          _selectedTab == 0 ? 'TEXTO CORRIGIDO' : 'RESPOSTA GERADA',
+                          style: const TextStyle(
+                            color: Color(0xFF93C5FD),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                        const Spacer(),
+                        InkWell(
+                          onTap: _selectedTab == 0 ? _runCorrect : _runCompose,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.refresh_rounded, size: 13.5, color: Colors.white.withOpacity(0.78)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Refazer',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.78),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SelectableText(
+                      activeResult,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.22),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withOpacity(0.16), width: 0.9),
-          ),
-          child: _isLoading
-              ? const Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2))
-              : SingleChildScrollView(
-                  child: Text(
-                    _response.isEmpty
-                        ? 'Escolha uma ação acima para a inteligência artificial analisar a conversa.'
-                        : _response,
-                    style: TextStyle(
-                      color: _response.isEmpty ? const Color(0xFFCBD5E1) : Colors.white,
-                      fontSize: 13.5,
-                      height: 1.45,
-                    ),
-                  ),
-                ),
-        ),
-      ),
-      footer: (_response.isNotEmpty && !_isLoading)
+      footer: hasResult
           ? SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -4918,49 +5088,216 @@ class _GeminiAssistantModalState extends State<_GeminiAssistantModal> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
                 icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text(
-                  'Inserir no campo de mensagem',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                label: Text(
+                  _selectedTab == 0 ? 'Aplicar texto corrigido' : 'Inserir no editor',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
-                onPressed: () {
-                  widget.onSuggestionSelected(_response);
-                  Navigator.pop(context);
-                },
+                onPressed: _applyActiveResult,
               ),
             )
           : null,
     );
   }
 
-  Widget _buildActionButton(IconData icon, String label, VoidCallback onTap) {
-    return Expanded(
-      child: InkWell(
-        onTap: _isLoading ? null : onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF255784),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFF3A75A4), width: 0.9),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: Colors.white),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
-                ),
+  Widget _buildCorrectTab(bool hasDraft) {
+    if (!hasDraft) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.20),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.9),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.edit_note_rounded, size: 30, color: Colors.white.withOpacity(0.65)),
+            const SizedBox(height: 8),
+            const Text(
+              'Nenhum texto digitado ainda',
+              style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Digite uma mensagem no editor para corrigir gramática e tom, ou use a aba Compor para gerar uma resposta do zero.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white.withOpacity(0.70), fontSize: 12.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                setState(() {
+                  _selectedTab = 1;
+                  _errorMessage = null;
+                });
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _instructionFocusNode.requestFocus();
+                });
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: Colors.white.withOpacity(0.08),
+                side: BorderSide(color: Colors.white.withOpacity(0.24)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
-            ],
+              icon: const Icon(Icons.edit_rounded, size: 15),
+              label: const Text('Ir para Compor', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'TEXTO ATUAL NO EDITOR',
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.62),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
           ),
         ),
-      ),
+        const SizedBox(height: 6),
+        Container(
+          constraints: const BoxConstraints(maxHeight: 130),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.07),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withOpacity(0.16), width: 0.9),
+          ),
+          child: SingleChildScrollView(
+            child: Text(
+              widget.initialDraft.trim(),
+              style: TextStyle(
+                color: Colors.white.withOpacity(0.90),
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 46,
+          child: ElevatedButton.icon(
+            onPressed: _isLoading ? null : _runCorrect,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF255784),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+            label: const Text(
+              'Corrigir texto com IA',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildComposeTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'O que você deseja comunicar ao cliente?',
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.88),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _instructionController,
+          focusNode: _instructionFocusNode,
+          minLines: 3,
+          maxLines: 5,
+          textInputAction: TextInputAction.newline,
+          style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4),
+          decoration: InputDecoration(
+            hintText: 'Ex: informe que não é possível trocar o curso pois o período de inscrições se encerrou.',
+            hintStyle: TextStyle(color: Colors.white.withOpacity(0.48), fontSize: 12.5, height: 1.35),
+            filled: true,
+            fillColor: Colors.white.withOpacity(0.08),
+            contentPadding: const EdgeInsets.all(13),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.white.withOpacity(0.48), width: 1.2),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: _isLoading
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _includeContext = !_includeContext);
+                      },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _includeContext ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                      size: 16,
+                      color: _includeContext ? const Color(0xFF93C5FD) : Colors.white54,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Considerar últimas mensagens da conversa',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.72),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 46,
+          child: ElevatedButton.icon(
+            onPressed: _isLoading ? null : _runCompose,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF255784),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+            label: const Text(
+              'Gerar resposta com IA',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -5026,6 +5363,89 @@ class _VoiceWaveformVisualizerState extends State<_VoiceWaveformVisualizer> with
               ),
             );
           }),
+        );
+      },
+    );
+  }
+}
+
+/// Overlay leve e não-bloqueante para o menu `⋮` da conversa:
+/// anima apenas `Transform.scale` na GPU (120 FPS sem `Opacity` ao redor de `LiquidGlassLens`)
+/// e desaparece da árvore quando fechado (`SizedBox.shrink()`).
+class _ChatOptionsMenuOverlay extends StatefulWidget {
+  final ValueNotifier<bool> openListenable;
+  final GlobalKey menuKey;
+  final Widget child;
+
+  const _ChatOptionsMenuOverlay({
+    required this.openListenable,
+    required this.menuKey,
+    required this.child,
+  });
+
+  @override
+  State<_ChatOptionsMenuOverlay> createState() => _ChatOptionsMenuOverlayState();
+}
+
+class _ChatOptionsMenuOverlayState extends State<_ChatOptionsMenuOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+      reverseDuration: const Duration(milliseconds: 140),
+    );
+    widget.openListenable.addListener(_onOpenChanged);
+    if (widget.openListenable.value) {
+      _controller.value = 1.0;
+    }
+  }
+
+  void _onOpenChanged() {
+    if (!mounted) return;
+    if (widget.openListenable.value) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.openListenable.removeListener(_onOpenChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: KeyedSubtree(
+        key: widget.menuKey,
+        child: widget.child,
+      ),
+      builder: (context, staticChild) {
+        if (_controller.isDismissed) {
+          return const SizedBox.shrink();
+        }
+        final isClosing = _controller.status == AnimationStatus.reverse;
+        final t = isClosing
+            ? Curves.easeInCubic.transform(_controller.value)
+            : Curves.easeOutBack.transform(_controller.value);
+        final scale = (0.82 + 0.18 * t).clamp(0.0, 1.06);
+
+        return IgnorePointer(
+          ignoring: isClosing,
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.topRight,
+            child: staticChild,
+          ),
         );
       },
     );

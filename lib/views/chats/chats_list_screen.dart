@@ -4,18 +4,23 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
 import '../../core/constants/app_colors.dart';
 import '../../core/motion/expressive_motion.dart';
+import '../../core/services/home_search_bridge.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/audio_feedback_service.dart';
 import '../../core/storage/conversations_cache_service.dart';
 import '../../core/storage/storage_service.dart';
+import '../../core/theme/app_liquid_glass.dart';
 import '../../models/conversation.dart';
 import '../../models/reminder.dart';
 import '../../services/chatwoot_service.dart';
 import '../../services/reminder_service.dart';
+import '../../widgets/auto_hide_scroll_header.dart';
 import '../../widgets/frosted_modal_shell.dart';
+import '../../widgets/liquid_segmented_control.dart';
 import '../../widgets/new_conversation_sheet.dart';
 import 'chat_detail_screen.dart';
 
@@ -29,7 +34,15 @@ class ChatsListScreen extends StatefulWidget {
 class _ChatsListScreenState extends State<ChatsListScreen> {
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  final _scrollController = ScrollController();
+  final _headerController = ScrollHeaderVisibilityController();
   bool _isSearchVisible = false;
+  bool _isUserScrolling = false;
+  List<Conversation>? _pendingSilentConversations;
+  String _lastRenderedFingerprint = '';
+  DateTime? _lastMentionsFetchAt;
+  bool _hasSyncedFcmOnce = false;
+  Map<int, int> _reminderCountByContact = {};
   List<Conversation> _conversations = [];
   List<Conversation> _openConversationsCache = [];
   List<Conversation> _resolvedConversationsCache = [];
@@ -94,6 +107,10 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onListScroll);
+    HomeSearchBridge.chatsToggleTick.addListener(_onExternalSearchToggle);
+    ReminderService.remindersNotifier.addListener(_rebuildReminderCounts);
+    _rebuildReminderCounts();
     _loadConversations();
     _pollingTimer = Timer.periodic(const Duration(seconds: 12), (_) => _loadConversations(silent: true));
   }
@@ -102,9 +119,57 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   void dispose() {
     _pollingTimer?.cancel();
     _searchDebounceTimer?.cancel();
+    _scrollController.removeListener(_onListScroll);
+    _scrollController.dispose();
+    _headerController.dispose();
+    HomeSearchBridge.chatsToggleTick.removeListener(_onExternalSearchToggle);
+    ReminderService.remindersNotifier.removeListener(_rebuildReminderCounts);
     _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _rebuildReminderCounts() {
+    final map = <int, int>{};
+    for (final r in ReminderService.remindersNotifier.value) {
+      if (!r.isCompleted) {
+        map[r.contactId] = (map[r.contactId] ?? 0) + 1;
+      }
+    }
+    if (mounted) {
+      setState(() => _reminderCountByContact = map);
+    } else {
+      _reminderCountByContact = map;
+    }
+  }
+
+  String _conversationsFingerprint(List<Conversation> list) {
+    final sb = StringBuffer()..write(list.length)..write('|')..write(_mineCount)..write('|');
+    for (final c in list) {
+      sb
+        ..write(c.id)
+        ..write(':')
+        ..write(c.unreadCount)
+        ..write(':')
+        ..write(c.assigneeId ?? -1)
+        ..write(':')
+        ..write(c.status)
+        ..write(':')
+        ..write(c.lastActivityAt?.millisecondsSinceEpoch ?? 0)
+        ..write(':')
+        ..write(c.lastMessageContent.hashCode)
+        ..write(';');
+    }
+    return sb.toString();
+  }
+
+  void _onListScroll() {
+    _headerController.handleScroll(_scrollController, forceVisible: _isSearchVisible);
+  }
+
+  void _onExternalSearchToggle() {
+    if (!mounted) return;
+    _toggleSearchVisibility();
   }
 
   Future<void> _acceptConversation(Conversation conv) async {
@@ -244,9 +309,11 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     HapticFeedback.lightImpact();
     setState(() {
       _isSearchVisible = !_isSearchVisible;
+      HomeSearchBridge.chatsSearchOpen.value = _isSearchVisible;
       if (_isSearchVisible) {
+        _headerController.show();
         Future.delayed(const Duration(milliseconds: 150), () {
-          _searchFocusNode.requestFocus();
+          if (mounted) _searchFocusNode.requestFocus();
         });
       } else {
         _searchFocusNode.unfocus();
@@ -326,8 +393,11 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
       }
     }
 
-    // Sincroniza o token FCM automaticamente no Chatwoot em background
-    NotificationService.autoSyncToken();
+    // Sincroniza o token FCM apenas uma vez na abertura (não a cada polling de 12s)
+    if (!_hasSyncedFcmOnce) {
+      _hasSyncedFcmOnce = true;
+      NotificationService.autoSyncToken();
+    }
 
     if (_accountId == null) {
       setState(() {
@@ -395,17 +465,34 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           targetList = filteredOpenList;
         }
 
-        setState(() {
-          _conversations = targetList;
-          _isLoading = false;
-        });
+        final nextFingerprint = _conversationsFingerprint(targetList);
+        final bool changed = !silent || _isLoading || nextFingerprint != _lastRenderedFingerprint;
+
+        if (changed) {
+          _lastRenderedFingerprint = nextFingerprint;
+          if (silent && _isUserScrolling) {
+            // Adia o rebuild para o fim da rolagem para evitar engasgo durante o fling
+            _pendingSilentConversations = targetList;
+          } else {
+            _pendingSilentConversations = null;
+            setState(() {
+              _conversations = targetList;
+              _isLoading = false;
+            });
+          }
+          // Salva cache offline apenas quando realmente houve alteração
+          ConversationsCacheService.saveConversations(mappedOpenList);
+        } else if (_isLoading) {
+          setState(() => _isLoading = false);
+        }
         _maybeTriggerSwipeHint(targetList);
 
-        // Carrega todas as menções do usuário em segundo plano estilo extensão
-        _loadUserMentions();
-
-        // Salva conversas abertas no cache offline local
-        ConversationsCacheService.saveConversations(mappedOpenList);
+        // Carrega menções no máximo a cada 60s em polling silencioso (evita rajadas na rede/UI)
+        final now = DateTime.now();
+        if (!silent || _lastMentionsFetchAt == null || now.difference(_lastMentionsFetchAt!).inSeconds >= 60) {
+          _lastMentionsFetchAt = now;
+          _loadUserMentions();
+        }
 
         // Feedback sonoro discreto caso chegue nova mensagem com o app aberto na lista
         bool hasNewIncoming = false;
@@ -612,18 +699,25 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
 
   String _formatTime(DateTime dateTime) {
     final now = DateTime.now();
-    final difference = now.difference(dateTime);
+    final today = DateTime(now.year, now.month, now.day);
+    final dateDay = DateTime(dateTime.year, dateTime.month, dateTime.day);
+    final dayDiff = today.difference(dateDay).inDays;
 
-    if (difference.inHours < 24 && difference.inDays == 0 && now.day == dateTime.day) {
+    if (dayDiff == 0) {
+      final difference = now.difference(dateTime);
       if (difference.inHours >= 1) {
-        return 'há ${difference.inHours} h';
+        return 'há ${difference.inHours}h';
       } else if (difference.inMinutes >= 1) {
-        return 'há ${difference.inMinutes} min';
+        return 'há ${difference.inMinutes}m';
       } else {
         return 'agora';
       }
+    } else if (dayDiff == 1) {
+      return 'Ontem';
+    } else if (dateTime.year == now.year) {
+      return DateFormat('dd/MM').format(dateTime);
     } else {
-      return DateFormat('dd/MM/yyyy, HH:mm').format(dateTime);
+      return DateFormat('dd/MM/yy').format(dateTime);
     }
   }
 
@@ -636,12 +730,32 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   }
 
   String _getInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) return 'C';
-    if (parts.length == 1) {
-      return parts[0].isNotEmpty ? parts[0][0].toUpperCase() : 'C';
-    }
-    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    final first = parts[0].characters.first;
+    if (parts.length == 1) return first.toUpperCase();
+    final second = parts[1].characters.first;
+    return '$first$second'.toUpperCase();
+  }
+
+  static const List<List<Color>> _iosAvatarGradients = [
+    [Color(0xFF38BDF8), Color(0xFF0A84FF)],
+    [Color(0xFFA78BFA), Color(0xFF6D28D9)],
+    [Color(0xFF34D399), Color(0xFF059669)],
+    [Color(0xFFFB7185), Color(0xFFE11D48)],
+    [Color(0xFFFBBF24), Color(0xFFD97706)],
+    [Color(0xFF60A5FA), Color(0xFF2563EB)],
+    [Color(0xFF2DD4BF), Color(0xFF0D9488)],
+  ];
+
+  LinearGradient _avatarGradientFor(String seed) {
+    final hash = seed.codeUnits.fold<int>(0, (acc, c) => (acc * 31 + c) & 0x7FFFFFFF);
+    final pair = _iosAvatarGradients[hash % _iosAvatarGradients.length];
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: pair,
+    );
   }
 
   String _normalizeSearch(String? text) {
@@ -743,22 +857,45 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     final totalSearchMatches = contactsMatches.length + messagesMatches.length;
 
     final topPadding = MediaQuery.of(context).padding.top;
-    final topHeaderHeight = topPadding + (_isSearchVisible ? 148.0 : 98.0);
+    final bool hasInboxFilterChip =
+        _hasMultipleInboxes && _selectedInboxId != null && _inboxMap.containsKey(_selectedInboxId);
+    final topHeaderHeight = topPadding +
+        106.0 +
+        (_isSearchVisible ? 48.0 : 0.0) +
+        (hasInboxFilterChip ? 34.0 : 0.0);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          // 1. Lista de Conversas rolando de ponta a ponta por trás do topo e da pílula inferior
+          // 1. Lista Fluida iOS 26 isolada em RepaintBoundary para 120 FPS constantes
           Positioned.fill(
-            child: RefreshIndicator(
+            child: RepaintBoundary(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification is ScrollStartNotification) {
+                    _isUserScrolling = true;
+                  } else if (notification is ScrollEndNotification) {
+                    _isUserScrolling = false;
+                    final pending = _pendingSilentConversations;
+                    if (pending != null && mounted) {
+                      _pendingSilentConversations = null;
+                      setState(() {
+                        _conversations = pending;
+                        _isLoading = false;
+                      });
+                    }
+                  }
+                  return false;
+                },
+                child: RefreshIndicator(
               onRefresh: _loadConversations,
-              color: Colors.white,
-              backgroundColor: const Color(0xFF0F172A),
+              color: const Color(0xFF6BA5D4),
+              backgroundColor: const Color(0xFF141821),
               edgeOffset: topHeaderHeight,
               child: _isLoading
                   ? const Center(
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                      child: CircularProgressIndicator(color: Color(0xFF6BA5D4), strokeWidth: 2.5),
                     )
                   : _errorMessage != null
                       ? Center(
@@ -772,14 +909,19 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                   ? const Center(
                                       child: Text(
                                         'Nenhuma conversa encontrada.',
-                                        style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                                        style: TextStyle(color: AppColors.textMuted, fontSize: 13.5),
                                       ),
                                     )
                                   : ListView.builder(
-                                      padding: EdgeInsets.fromLTRB(14, topHeaderHeight + 14, 14, 105),
+                                      controller: _scrollController,
+                                      padding: EdgeInsets.fromLTRB(0, topHeaderHeight + 4, 0, 114),
                                       itemCount: _conversations.length,
                                       itemBuilder: (context, index) {
-                                        return _buildConversationCard(_conversations[index], searchQuery: '');
+                                        return _buildConversationCard(
+                                          _conversations[index],
+                                          searchQuery: '',
+                                          showDivider: index < _conversations.length - 1,
+                                        );
                                       },
                                     )
                           // Visualização de Busca Estilo Extensão
@@ -803,31 +945,38 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                   ),
                                 )
                               : ListView(
-                                  padding: EdgeInsets.fromLTRB(14, topHeaderHeight + 14, 14, 105),
+                                  controller: _scrollController,
+                                  padding: EdgeInsets.fromLTRB(0, topHeaderHeight + 4, 0, 114),
                                   children: [
                                     // Banner de Pesquisa estilo Extensão
-                                    Container(
-                                      margin: const EdgeInsets.only(bottom: 12),
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withOpacity(0.10),
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(color: Colors.white.withOpacity(0.22)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.search, size: 14, color: Colors.white),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            '"$rawQuery"',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white,
-                                            ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Container(
+                                          margin: const EdgeInsets.only(bottom: 10),
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withOpacity(0.10),
+                                            borderRadius: BorderRadius.circular(18),
+                                            border: Border.all(color: Colors.white.withOpacity(0.16)),
                                           ),
-                                        ],
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.search_rounded, size: 14, color: Color(0xFF6BA5D4)),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                '"$rawQuery"',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
 
@@ -838,7 +987,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                         GestureDetector(
                                           onTap: () => setState(() => _isContactsCollapsed = !_isContactsCollapsed),
                                           child: Padding(
-                                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
                                             child: Row(
                                               children: [
                                                 Icon(
@@ -860,7 +1009,13 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                           ),
                                         ),
                                         if (!_isContactsCollapsed)
-                                          ...contactsMatches.map((c) => _buildConversationCard(c, searchQuery: rawQuery)),
+                                          ...contactsMatches.asMap().entries.map(
+                                                (e) => _buildConversationCard(
+                                                  e.value,
+                                                  searchQuery: rawQuery,
+                                                  showDivider: e.key < contactsMatches.length - 1,
+                                                ),
+                                              ),
                                       ],
 
                                       // Seção Mensagens
@@ -869,7 +1024,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                         GestureDetector(
                                           onTap: () => setState(() => _isMessagesCollapsed = !_isMessagesCollapsed),
                                           child: Padding(
-                                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
                                             child: Row(
                                               children: [
                                                 Icon(
@@ -891,12 +1046,30 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                           ),
                                         ),
                                         if (!_isMessagesCollapsed)
-                                          ...messagesMatches.map((c) => _buildConversationCard(c, searchQuery: rawQuery)),
+                                          ...messagesMatches.asMap().entries.map(
+                                                (e) => _buildConversationCard(
+                                                  e.value,
+                                                  searchQuery: rawQuery,
+                                                  showDivider: e.key < messagesMatches.length - 1,
+                                                ),
+                                              ),
                                       ],
                                     ] else if (_searchCategory == 'contacts') ...[
-                                      ...contactsMatches.map((c) => _buildConversationCard(c, searchQuery: rawQuery)),
+                                      ...contactsMatches.asMap().entries.map(
+                                            (e) => _buildConversationCard(
+                                              e.value,
+                                              searchQuery: rawQuery,
+                                              showDivider: e.key < contactsMatches.length - 1,
+                                            ),
+                                          ),
                                     ] else if (_searchCategory == 'messages') ...[
-                                      ...messagesMatches.map((c) => _buildConversationCard(c, searchQuery: rawQuery)),
+                                      ...messagesMatches.asMap().entries.map(
+                                            (e) => _buildConversationCard(
+                                              e.value,
+                                              searchQuery: rawQuery,
+                                              showDivider: e.key < messagesMatches.length - 1,
+                                            ),
+                                          ),
                                     ],
 
                                     // Botão no fim da página: "Carregar mensagens mais antigas" (estilo Extensão)
@@ -944,280 +1117,208 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                       ),
                                   ],
                                 ),
+                ),
+              ),
             ),
           ),
 
-          // 2. Cabeçalho Glassmorphic Translúcido Flutuante (Título + Busca + Chips)
+          // 2a. Fundo OLED superior: mantém o título sempre legível e encolhe junto com a pílula
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
-                  padding: EdgeInsets.only(top: topPadding + 8, bottom: 8),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.white.withOpacity(0.14),
-                        Colors.white.withOpacity(0.04),
-                      ],
-                    ),
-                    border: Border(
-                      bottom: BorderSide(color: Colors.white.withOpacity(0.18), width: 0.8),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.18),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Título "Conversas" + Botão + Nova Mensagem + Lupa + Seletor de Caixa de Entrada
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                        child: Row(
-                          children: [
-                            const Text(
-                              'Conversas',
-                              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
+            child: PinnedHeaderTopFade(
+              controller: _headerController,
+              expandedHeight: topHeaderHeight + 22,
+              collapsedHeight: topPadding + 68 + (_isSearchVisible ? 48.0 : 0.0) + (hasInboxFilterChip ? 34.0 : 0.0),
+            ),
+          ),
+
+          // 2b. Barra superior FIXA (Título + Todas ▾ + "+") e SOMENTE a pílula de filtros encolhe até sumir
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LiquidGlassBatch(
+              child: Padding(
+                padding: EdgeInsets.only(top: topPadding + 6, bottom: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Linha 1 (FIXA): Large Title "Conversas" + Pílulas Liquid Glass (Todas ▾ e +)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _headerController.isScrolled,
+                            builder: (_, isScrolled, __) => AnimatedDefaultTextStyle(
+                              duration: ExpressiveSprings.fastSpatialDuration,
+                              curve: ExpressiveSprings.fastSpatial,
+                              style: TextStyle(
+                                fontSize: isScrolled ? 21.0 : 28.0,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: isScrolled ? -0.3 : -0.7,
+                                color: Colors.white,
+                              ),
+                              child: const Text('Conversas'),
                             ),
-                            const Spacer(),
-                            // Grupo de ações do topo com física de empurrar botões vizinhos
-                            ExpressiveButtonGroup(
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // Botão + Nova Mensagem à esquerda da lupa
-                                  ExpressiveGroupItem(
-                                    index: 0,
-                                    pushDistance: 6.5,
-                                    pressedScaleX: 1.08,
-                                    pressedScaleY: 0.92,
-                                    onTap: _openNewConversationSheet,
-                                    child: Container(
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        gradient: const LinearGradient(
-                                          colors: [Color(0xFF255784), Color(0xFF3A75A4)],
-                                        ),
-                                        border: Border.all(
-                                          color: Colors.white.withOpacity(0.35),
-                                          width: 1.0,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2)),
-                                        ],
-                                      ),
-                                      child: const Icon(
-                                        Icons.add_rounded,
-                                        size: 20,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
+                          ),
+                          const Spacer(),
+                          ExpressiveButtonGroup(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_hasMultipleInboxes) ...[
+                                  _buildInboxSelectorButton(groupIndex: 0),
                                   const SizedBox(width: 8),
-                                  // Ícone de Lupa (sempre circular)
-                                  ExpressiveGroupItem(
-                                    index: 1,
-                                    pushDistance: 6.5,
-                                    pressedScaleX: 1.08,
-                                    pressedScaleY: 0.92,
-                                    onTap: _toggleSearchVisibility,
-                                    child: AnimatedContainer(
-                                      duration: ExpressiveSprings.defaultEffectsDuration,
-                                      curve: ExpressiveSprings.defaultEffects,
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                          colors: _isSearchVisible
-                                              ? const [Color(0xFF255784), Color(0xFF3A75A4)]
-                                              : [
-                                                  Colors.white.withOpacity(0.18),
-                                                  Colors.white.withOpacity(0.06),
-                                                ],
-                                        ),
-                                        border: Border.all(
-                                          color: _isSearchVisible
-                                              ? Colors.white.withOpacity(0.35)
-                                              : Colors.white.withOpacity(0.24),
-                                          width: 1.0,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2)),
-                                        ],
-                                      ),
-                                      child: AnimatedSwitcher(
-                                        duration: ExpressiveSprings.fastSpatialDuration,
-                                        switchInCurve: ExpressiveSprings.fastSpatial,
-                                        switchOutCurve: Curves.easeIn,
-                                        transitionBuilder: (child, anim) => ScaleTransition(
-                                          scale: anim,
-                                          child: child,
-                                        ),
+                                ],
+                                // Botão circular Liquid Glass "+" (Nova Mensagem)
+                                ExpressiveGroupItem(
+                                  index: 1,
+                                  pushDistance: 6.0,
+                                  pressedScaleX: 1.08,
+                                  pressedScaleY: 0.92,
+                                  onTap: _openNewConversationSheet,
+                                  child: SizedBox(
+                                    width: 36,
+                                    height: 36,
+                                    child: AppLiquidGlass.pill(
+                                      cornerRadius: 18,
+                                      blur: 0.0,
+                                      color: const Color(0x78255784),
+                                      interactiveTouch: true,
+                                      withShadow: false,
+                                      child: const Center(
                                         child: Icon(
-                                          _isSearchVisible ? Icons.search_off_rounded : Icons.search_rounded,
-                                          key: ValueKey(_isSearchVisible),
-                                          size: 19,
+                                          Icons.add_rounded,
+                                          size: 21,
                                           color: Colors.white,
                                         ),
                                       ),
                                     ),
                                   ),
-                                  if (_hasMultipleInboxes) ...[
-                                    const SizedBox(width: 8),
-                                    _buildInboxSelectorButton(groupIndex: 2),
-                                  ],
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      // Barra de Pesquisa Animada (Física M3 Expressive)
-                      AnimatedSize(
-                        duration: ExpressiveSprings.defaultSpatialDuration,
-                        curve: ExpressiveSprings.safeSpatial,
-                        alignment: Alignment.topCenter,
-                        child: _isSearchVisible
-                            ? AnimatedOpacity(
-                                duration: ExpressiveSprings.defaultEffectsDuration,
-                                opacity: _isSearchVisible ? 1.0 : 0.0,
-                                curve: ExpressiveSprings.defaultEffects,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                  child: TextField(
-                                    controller: _searchController,
-                                    focusNode: _searchFocusNode,
-                                    onChanged: _onSearchChanged,
-                                    style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      filled: true,
-                                      fillColor: Colors.white.withOpacity(0.08),
-                                      hintText: 'Pesquisar nome, telefone ou mensagem...',
-                                      hintStyle: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.85)),
-                                      prefixIcon: const Icon(Icons.search, size: 18, color: Colors.white),
-                                      suffixIcon: _searchController.text.isNotEmpty
-                                          ? IconButton(
-                                              icon: const Icon(Icons.clear, size: 16, color: Colors.white),
-                                              onPressed: () {
-                                                _searchController.clear();
-                                                _onSearchChanged('');
-                                              },
-                                            )
-                                          : null,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(22),
-                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                                      ),
-                                      enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(22),
-                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
-                                      ),
-                                      focusedBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(22),
-                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.45), width: 1.2),
-                                      ),
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    ),
+                    ),
+
+                    // Linha 2 (Opcional): Campo de Busca Liquid Glass expandido ao tocar na bolha inferior
+                    AnimatedSize(
+                      duration: ExpressiveSprings.defaultSpatialDuration,
+                      curve: ExpressiveSprings.safeSpatial,
+                      alignment: Alignment.topCenter,
+                      child: _isSearchVisible
+                          ? Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                              child: TextField(
+                                controller: _searchController,
+                                focusNode: _searchFocusNode,
+                                onChanged: _onSearchChanged,
+                                style: const TextStyle(fontSize: 13.5, color: Colors.white),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white.withOpacity(0.11),
+                                  hintText: 'Pesquisar nome, telefone ou mensagem...',
+                                  hintStyle: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.55)),
+                                  prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF6BA5D4)),
+                                  suffixIcon: _searchController.text.isNotEmpty
+                                      ? IconButton(
+                                          icon: const Icon(Icons.clear_rounded, size: 17, color: Colors.white70),
+                                          onPressed: () {
+                                            _searchController.clear();
+                                            _onSearchChanged('');
+                                          },
+                                        )
+                                      : null,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
                                   ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    borderSide: const BorderSide(color: Color(0xFF3A75A4), width: 1.2),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                                 ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      // Chips de Filtro / Categorias de Busca com física de empurrar vizinhos
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                        child: ExpressiveButtonGroup(
-                          child: Row(
-                            children: [
-                              if (_hasMultipleInboxes && _selectedInboxId != null && _inboxMap.containsKey(_selectedInboxId)) ...[
-                                ExpressiveGroupItem(
-                                  index: 0,
-                                  pushDistance: 7.5,
-                                  onTap: () {
-                                    HapticFeedback.lightImpact();
-                                    setState(() => _selectedInboxId = null);
-                                    _loadConversations();
-                                  },
-                                  child: Container(
-                                    height: 34,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF065F46),
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(color: const Color(0xFF10B981), width: 1.0),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: const Color(0xFF10B981).withOpacity(0.25),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          '📥 ${_inboxMap[_selectedInboxId]!}',
-                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF34D399)),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(Icons.close_rounded, size: 15, color: Color(0xFF34D399)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              if (rawQuery.isNotEmpty) ...[
-                                _buildSearchCategoryChip('Todos ($totalSearchMatches)', 'all', groupIndex: 1),
-                                const SizedBox(width: 8),
-                                _buildSearchCategoryChip('Contatos (${contactsMatches.length})', 'contacts', groupIndex: 2),
-                                const SizedBox(width: 8),
-                                _buildSearchCategoryChip('Mensagens (${messagesMatches.length})', 'messages', groupIndex: 3),
-                              ] else ...[
-                                _buildFilterChip('Em Progresso', 'progress', groupIndex: 1),
-                                if (_mineCount > 0) ...[
-                                  const SizedBox(width: 8),
-                                  _buildFilterChip('Minhas ($_mineCount)', 'mine', groupIndex: 2),
-                                ],
-                                if (_userMentions.isNotEmpty) ...[
-                                  const SizedBox(width: 8),
-                                  _buildFilterChip(
-                                    'Menções (@) (${_userMentions.length})',
-                                    'mentions',
-                                    isMention: true,
-                                    groupIndex: 3,
-                                  ),
-                                ],
-                                const SizedBox(width: 8),
-                                _buildFilterChip('Concluídas', 'resolved', groupIndex: 4),
-                              ],
-                            ],
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+
+                    // Linha 3: Pílula de filtros (encolhe suavemente até sumir ao rolar para cima)
+                    CollapsibleFilterPill(
+                      controller: _headerController,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                        child: SizedBox(
+                          height: 38,
+                          width: double.infinity,
+                          child: _buildSegmentedFilterCapsule(
+                            rawQuery: rawQuery,
+                            totalSearchMatches: totalSearchMatches,
+                            contactsCount: contactsMatches.length,
+                            messagesCount: messagesMatches.length,
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+
+                    // Chip compacto de Caixa de Entrada ativa (quando filtrada)
+                    if (hasInboxFilterChip)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            setState(() => _selectedInboxId = null);
+                            _loadConversations();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: const Color(0xFF34D399).withOpacity(0.55), width: 0.9),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF34D399),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _inboxMap[_selectedInboxId]!,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF34D399),
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                const Icon(Icons.close_rounded, size: 14, color: Color(0xFF34D399)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -1227,175 +1328,107 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     );
   }
 
-  Widget _buildSearchCategoryChip(String label, String key, {int groupIndex = 0}) {
-    final isSelected = _searchCategory == key;
-    return ExpressiveGroupItem(
-      index: groupIndex,
-      pushDistance: 7.5,
-      pressedScaleX: 1.07,
-      pressedScaleY: 0.94,
-      onTap: () => setState(() => _searchCategory = key),
-      child: AnimatedContainer(
-        duration: ExpressiveSprings.defaultEffectsDuration,
-        curve: ExpressiveSprings.defaultEffects,
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: isSelected
-              ? const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF255784), Color(0xFF3A75A4)],
-                )
-              : LinearGradient(colors: [Colors.white.withOpacity(0.14), Colors.white.withOpacity(0.05)]),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.20),
-            width: 1.0,
-          ),
-          boxShadow: isSelected
-              ? [BoxShadow(color: const Color(0xFF255784).withOpacity(0.40), blurRadius: 8, offset: const Offset(0, 2))]
-              : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-            color: isSelected ? Colors.white : Colors.white.withOpacity(0.85),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildSegmentedFilterCapsule({
+    required String rawQuery,
+    required int totalSearchMatches,
+    required int contactsCount,
+    required int messagesCount,
+  }) {
+    final bool isSearchMode = rawQuery.isNotEmpty;
 
-  Widget _buildFilterChip(String label, String key, {bool isMention = false, int groupIndex = 0}) {
-    final isSelected = _activeFilter == key;
+    if (isSearchMode) {
+      final keys = const ['all', 'contacts', 'messages'];
+      final selectedIdx = keys.indexOf(_searchCategory).clamp(0, keys.length - 1);
+      return LiquidSegmentedControl(
+        selectedIndex: selectedIdx,
+        onChanged: (idx) => setState(() => _searchCategory = keys[idx]),
+        items: [
+          LiquidSegmentItem(label: 'Todos ($totalSearchMatches)'),
+          LiquidSegmentItem(label: 'Contatos ($contactsCount)'),
+          LiquidSegmentItem(label: 'Mensagens ($messagesCount)'),
+        ],
+      );
+    }
 
-    return ExpressiveGroupItem(
-      index: groupIndex,
-      pushDistance: 7.5,
-      pressedScaleX: 1.07,
-      pressedScaleY: 0.94,
-      onTap: () {
-        if (_activeFilter != key) {
-          setState(() => _activeFilter = key);
+    final List<String> keys = ['progress'];
+    final List<LiquidSegmentItem> items = [const LiquidSegmentItem(label: 'Em Progresso')];
+
+    if (_mineCount > 0) {
+      keys.add('mine');
+      items.add(LiquidSegmentItem(label: 'Minhas ($_mineCount)'));
+    }
+    if (_userMentions.isNotEmpty) {
+      keys.add('mentions');
+      items.add(LiquidSegmentItem(label: 'Menções (${_userMentions.length})'));
+    }
+    keys.add('resolved');
+    items.add(const LiquidSegmentItem(label: 'Concluídas'));
+
+    final selectedIdx = keys.indexOf(_activeFilter);
+    return LiquidSegmentedControl(
+      selectedIndex: selectedIdx >= 0 ? selectedIdx : 0,
+      onChanged: (idx) {
+        final nextKey = keys[idx];
+        if (_activeFilter != nextKey) {
+          setState(() => _activeFilter = nextKey);
           _loadConversations();
         }
       },
-      child: AnimatedContainer(
-        duration: ExpressiveSprings.defaultEffectsDuration,
-        curve: ExpressiveSprings.defaultEffects,
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: isSelected
-              ? const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF255784), Color(0xFF3A75A4)],
-                )
-              : LinearGradient(colors: [Colors.white.withOpacity(0.14), Colors.white.withOpacity(0.05)]),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? Colors.white.withOpacity(0.35) : Colors.white.withOpacity(0.20),
-            width: 1.0,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: const Color(0xFF255784).withOpacity(0.40),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  )
-                ]
-              : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-            color: isSelected ? Colors.white : Colors.white.withOpacity(0.85),
-          ),
-        ),
-      ),
+      items: items,
     );
   }
-  Widget _buildInboxSelectorButton({int groupIndex = 2}) {
+
+  Widget _buildInboxSelectorButton({int groupIndex = 0}) {
     final isFiltered = _selectedInboxId != null;
     final selectedName = isFiltered ? _inboxMap[_selectedInboxId] : null;
 
     return ExpressiveGroupItem(
       index: groupIndex,
-      pushDistance: 6.5,
-      pressedScaleX: 1.06,
+      pushDistance: 6.0,
+      pressedScaleX: 1.05,
       pressedScaleY: 0.94,
       onTap: _showInboxSelectionSheet,
-      child: AnimatedContainer(
-        duration: ExpressiveSprings.defaultEffectsDuration,
-        curve: ExpressiveSprings.defaultEffects,
+      child: SizedBox(
         height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: isFiltered
-                ? [
-                    const Color(0xFF059669).withOpacity(0.85),
-                    const Color(0xFF047857).withOpacity(0.65),
-                  ]
-                : [
-                    Colors.white.withOpacity(0.16),
-                    Colors.white.withOpacity(0.06),
-                  ],
-          ),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isFiltered ? const Color(0xFF34D399) : Colors.white.withOpacity(0.24),
-            width: 1.0,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: isFiltered ? const Color(0xFF10B981).withOpacity(0.3) : Colors.black.withOpacity(0.15),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.all_inbox_rounded,
-              size: 17,
-              color: Colors.white,
-            ),
-            const SizedBox(width: 5),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 96),
-              child: Text(
-                selectedName ?? 'Todas',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
+        child: AppLiquidGlass.pill(
+          cornerRadius: 18,
+          blur: 0.0,
+          color: isFiltered ? const Color(0x4210B981) : const Color(0x36181D27),
+          interactiveTouch: true,
+          withShadow: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.all_inbox_rounded,
+                  size: 16,
+                  color: isFiltered ? const Color(0xFF34D399) : Colors.white.withOpacity(0.92),
                 ),
-              ),
+                const SizedBox(width: 5),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 88),
+                  child: Text(
+                    selectedName ?? 'Todas',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: Colors.white.withOpacity(0.75),
+                ),
+              ],
             ),
-            const SizedBox(width: 2),
-            Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 16,
-              color: Colors.white.withOpacity(0.85),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -1808,12 +1841,26 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     return spans;
   }
 
-  Widget _buildConversationCard(Conversation conv, {required String searchQuery}) {
+  Widget _buildConversationCard(
+    Conversation conv, {
+    required String searchQuery,
+    bool showDivider = true,
+  }) {
     final contact = conv.contact;
     final timeStr = conv.lastActivityAt != null ? _formatTime(conv.lastActivityAt) : '';
-    final initials = _getInitials(contact.name);
+    final displayName = contact.name.trim().isNotEmpty
+        ? contact.name.trim()
+        : (contact.phoneNumber?.trim().isNotEmpty == true ? contact.phoneNumber!.trim() : 'Contato');
+    final initials = _getInitials(displayName);
     final inbox = conv.inboxName ?? (_inboxMap[conv.inboxId] ?? '');
     final assignee = conv.assigneeName;
+    final bool isUnread = conv.unreadCount > 0;
+
+    // Mostra o telefone compacto apenas quando a busca bateu no telefone (e não no nome)
+    final bool showPhoneForSearch = searchQuery.isNotEmpty &&
+        contact.phoneNumber != null &&
+        contact.phoneNumber!.isNotEmpty &&
+        displayName != contact.phoneNumber!.trim();
 
     // Subtítulo: Se veio de correspondência de mensagem, mostra 💬 "trecho"
     final bool isSnippet = conv.searchMatchSnippet != null && conv.searchMatchSnippet!.isNotEmpty;
@@ -1821,373 +1868,479 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         ? '💬 "${conv.searchMatchSnippet!}"'
         : _cleanMessagePreview(conv.lastMessageContent);
 
-    final cardContent = Material(
+    final rowContent = Material(
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-          onTap: () async {
-            if (_openSwipeConvId != null) {
-              setState(() => _openSwipeConvId = null);
-              return;
+        splashColor: Colors.white.withOpacity(0.06),
+        highlightColor: Colors.white.withOpacity(0.05),
+        onTap: () async {
+          if (_openSwipeConvId != null) {
+            setState(() => _openSwipeConvId = null);
+            return;
+          }
+          // Zera o contador de não lidas imediatamente na memória e no cache para o badge sumir na hora
+          setState(() {
+            final idx = _conversations.indexWhere((c) => c.id == conv.id);
+            if (idx != -1) {
+              _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
             }
-            // Zera o contador de não lidas imediatamente na memória e no cache para o badge sumir na hora
-            setState(() {
-              final idx = _conversations.indexWhere((c) => c.id == conv.id);
-              if (idx != -1) {
-                _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
-              }
-              final openIdx = _openConversationsCache.indexWhere((c) => c.id == conv.id);
-              if (openIdx != -1) {
-                _openConversationsCache[openIdx] = _openConversationsCache[openIdx].copyWith(unreadCount: 0);
-              }
-            });
-            ConversationsCacheService.saveConversations(_openConversationsCache);
+            final openIdx = _openConversationsCache.indexWhere((c) => c.id == conv.id);
+            if (openIdx != -1) {
+              _openConversationsCache[openIdx] = _openConversationsCache[openIdx].copyWith(unreadCount: 0);
+            }
+          });
+          ConversationsCacheService.saveConversations(_openConversationsCache);
 
-            await Navigator.push(
-              context,
-              ExpressivePageRoute(
-                builder: (_) => ChatDetailScreen(conversation: conv),
-              ),
-            );
-            _loadConversations();
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Avatar
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withOpacity(0.14),
-                    border: Border.all(color: Colors.white.withOpacity(0.28), width: 1.0),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
-                      ? CachedNetworkImage(
-                          imageUrl: contact.thumbnail!,
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => Center(
-                            child: Text(
-                              initials,
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.white),
-                            ),
-                          ),
-                          errorWidget: (_, __, ___) => Center(
-                            child: Text(
-                              initials,
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.white),
-                            ),
-                          ),
-                        )
-                      : Center(
-                          child: Text(
-                            initials,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.white),
+          await Navigator.push(
+            context,
+            ExpressivePageRoute(
+              builder: (_) => ChatDetailScreen(conversation: conv),
+            ),
+          );
+          _loadConversations();
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 11, 16, 11),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // Ponto azul iOS de não lida à esquerda do avatar
+                  SizedBox(
+                    width: 14,
+                    child: Center(
+                      child: AnimatedOpacity(
+                        duration: ExpressiveSprings.defaultEffectsDuration,
+                        opacity: isUnread ? 1.0 : 0.0,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFF3A75A4),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF3A75A4).withOpacity(0.75),
+                                blurRadius: 6,
+                              ),
+                            ],
                           ),
                         ),
-                ),
-                const SizedBox(width: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
 
-                // Conteúdo Principal
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Linha Topo: Nome + Telefone e Hora
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: RichText(
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              text: TextSpan(
-                                children: [
-                                  _buildHighlightedText(
-                                    text: contact.name,
-                                    query: searchQuery,
-                                    baseStyle: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: conv.unreadCount > 0 ? FontWeight.w700 : FontWeight.w600,
-                                      color: Colors.white,
-                                    ),
-                                    highlightStyle: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                      backgroundColor: Colors.white.withOpacity(0.24),
-                                    ),
-                                  ),
-                                  if (contact.phoneNumber != null && contact.phoneNumber!.isNotEmpty)
-                                    TextSpan(
-                                      children: [
-                                        const TextSpan(text: ' • ', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
-                                        _buildHighlightedText(
-                                          text: contact.phoneNumber!,
-                                          query: searchQuery,
-                                          baseStyle: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w400,
-                                            color: Color(0xFF94A3B8),
-                                          ),
-                                          highlightStyle: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                            backgroundColor: Colors.white.withOpacity(0.20),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                ],
+                  // Avatar 52px estilo iOS com gradiente harmônico e iniciais seguras em Unicode
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: _avatarGradientFor(displayName),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.14),
+                        width: 0.8,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: (contact.thumbnail != null && contact.thumbnail!.isNotEmpty)
+                        ? CachedNetworkImage(
+                            imageUrl: contact.thumbnail!,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 160,
+                            memCacheHeight: 160,
+                            fadeInDuration: Duration.zero,
+                            fadeOutDuration: Duration.zero,
+                            placeholder: (_, __) => Center(
+                              child: Text(
+                                initials,
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: Colors.white),
                               ),
                             ),
+                            errorWidget: (_, __, ___) => Center(
+                              child: Text(
+                                initials,
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: Colors.white),
+                              ),
+                            ),
+                          )
+                        : Center(
+                            child: Text(
+                              initials,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: Colors.white),
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            timeStr,
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
+                  ),
+                  const SizedBox(width: 12),
 
-                      // Linha do Meio: Última Mensagem ou Trecho Localizado
-                      Row(
-                        children: [
-                          Expanded(
-                            child: RichText(
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              text: TextSpan(
-                                children: [
-                                  if (conv.hasUnreadMentions)
-                                    const TextSpan(
-                                      text: '🔒 ',
-                                      style: TextStyle(fontSize: 12, color: Color(0xFFF59E0B)),
-                                    ),
-                                  if (searchQuery.isEmpty)
-                                    ..._buildFormattedPreviewSpans(
-                                      messageDisplay,
-                                      TextStyle(
-                                        fontSize: 12,
-                                        color: isSnippet
-                                            ? const Color(0xFFE2E8F0)
-                                            : conv.unreadCount > 0
-                                                ? Colors.white
-                                                : const Color(0xFFCBD5E1),
-                                        fontWeight: isSnippet
-                                            ? FontWeight.w500
-                                            : conv.unreadCount > 0
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                      ),
-                                    )
-                                  else
+                  // Conteúdo Principal (Hierarquia iOS 26 limpa)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Linha 1: Nome limpo + Data curta inteligente
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Expanded(
+                              child: RichText(
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                text: TextSpan(
+                                  children: [
                                     _buildHighlightedText(
-                                      text: messageDisplay,
+                                      text: displayName,
                                       query: searchQuery,
                                       baseStyle: TextStyle(
-                                        fontSize: 12,
-                                        color: isSnippet
-                                            ? const Color(0xFFE2E8F0)
-                                            : conv.unreadCount > 0
-                                                ? Colors.white
-                                                : const Color(0xFFCBD5E1),
-                                        fontWeight: isSnippet
-                                            ? FontWeight.w500
-                                            : conv.unreadCount > 0
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
+                                        fontSize: 15.5,
+                                        fontWeight: isUnread ? FontWeight.w700 : FontWeight.w600,
+                                        letterSpacing: -0.2,
+                                        color: Colors.white,
                                       ),
                                       highlightStyle: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w800,
                                         color: Colors.white,
-                                        backgroundColor: Colors.white.withOpacity(0.24),
+                                        backgroundColor: const Color(0xFF3A75A4).withOpacity(0.55),
                                       ),
                                     ),
-                                ],
+                                    if (showPhoneForSearch)
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: ' · ',
+                                            style: TextStyle(color: Colors.white.withOpacity(0.38), fontSize: 12),
+                                          ),
+                                          _buildHighlightedText(
+                                            text: contact.phoneNumber!,
+                                            query: searchQuery,
+                                            baseStyle: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w400,
+                                              color: Colors.white.withOpacity(0.45),
+                                            ),
+                                            highlightStyle: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                              backgroundColor: const Color(0xFF3A75A4).withOpacity(0.55),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                          if (conv.unreadCount > 0) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '${conv.unreadCount}',
-                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                            const SizedBox(width: 8),
+                            Text(
+                              timeStr,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isUnread ? FontWeight.w600 : FontWeight.w400,
+                                color: isUnread ? const Color(0xFF6BA5D4) : Colors.white.withOpacity(0.45),
                               ),
                             ),
                           ],
-                        ],
-                      ),
-                      const SizedBox(height: 8),
+                        ),
+                        const SizedBox(height: 3),
 
-                      // Linha Inferior: Rótulos (Lembrete, Caixa de Entrada e Atribuído)
-                      ValueListenableBuilder<List<Reminder>>(
-                        valueListenable: ReminderService.remindersNotifier,
-                        builder: (_, allReminders, __) {
-                          final contactReminders = allReminders
-                              .where((r) => r.contactId == contact.id && !r.isCompleted)
-                              .toList();
-                          final hasReminder = contactReminders.isNotEmpty;
+                        // Linha 2: Preview da mensagem (até 2 linhas) + Badge azul iOS
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: RichText(
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                text: TextSpan(
+                                  children: [
+                                    if (conv.hasUnreadMentions)
+                                      const TextSpan(
+                                        text: '🔒 ',
+                                        style: TextStyle(fontSize: 13, color: Color(0xFFF59E0B)),
+                                      ),
+                                    if (searchQuery.isEmpty)
+                                      ..._buildFormattedPreviewSpans(
+                                        messageDisplay,
+                                        TextStyle(
+                                          fontSize: 13.5,
+                                          height: 1.32,
+                                          color: isSnippet
+                                              ? Colors.white.withOpacity(0.85)
+                                              : isUnread
+                                                  ? Colors.white.withOpacity(0.90)
+                                                  : Colors.white.withOpacity(0.54),
+                                          fontWeight: isUnread ? FontWeight.w500 : FontWeight.w400,
+                                        ),
+                                      )
+                                    else
+                                      _buildHighlightedText(
+                                        text: messageDisplay,
+                                        query: searchQuery,
+                                        baseStyle: TextStyle(
+                                          fontSize: 13.5,
+                                          height: 1.32,
+                                          color: isSnippet
+                                              ? Colors.white.withOpacity(0.85)
+                                              : isUnread
+                                                  ? Colors.white.withOpacity(0.90)
+                                                  : Colors.white.withOpacity(0.54),
+                                          fontWeight: isUnread ? FontWeight.w500 : FontWeight.w400,
+                                        ),
+                                        highlightStyle: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                          backgroundColor: const Color(0xFF3A75A4).withOpacity(0.55),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (isUnread) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                constraints: const BoxConstraints(minWidth: 21, minHeight: 21),
+                                padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                                  ),
+                                  borderRadius: BorderRadius.circular(11),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF255784).withOpacity(0.45),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Text(
+                                  '${conv.unreadCount}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 5),
 
-                          return Wrap(
-                            alignment: WrapAlignment.end,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              // Rótulo de Lembrete associado ao contato
-                              if (hasReminder)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF59E0B).withOpacity(0.16),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: const Color(0xFFF59E0B).withOpacity(0.55),
+                        // Linha 3: Metadados minimalistas com micro-pontos (lookup O(1) sem ValueListenableBuilder por linha)
+                        Builder(
+                          builder: (_) {
+                            final reminderCount = _reminderCountByContact[contact.id] ?? 0;
+                            final hasReminder = reminderCount > 0;
+                            final hasAssignee = assignee != null && assignee.trim().isNotEmpty;
+                            final isResolved = conv.status == 'resolved';
+
+                            if (inbox.isEmpty && !hasAssignee && !hasReminder && !isResolved) {
+                              return const SizedBox.shrink();
+                            }
+
+                            final List<Widget> metaItems = [];
+
+                            void addDotSeparator() {
+                              if (metaItems.isNotEmpty) {
+                                metaItems.add(
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                                    child: Text(
+                                      '·',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white.withOpacity(0.28),
+                                      ),
                                     ),
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.bookmark_rounded,
-                                        size: 11,
+                                );
+                              }
+                            }
+
+                            if (inbox.isNotEmpty) {
+                              metaItems.add(
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFF34D399),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      inbox.toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white.withOpacity(0.48),
+                                        letterSpacing: 0.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+
+                            if (hasAssignee) {
+                              addDotSeparator();
+                              metaItems.add(
+                                Text(
+                                  assignee.trim().split(RegExp(r'\s+')).first,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFC4B5FD),
+                                  ),
+                                ),
+                              );
+                            }
+
+                            if (hasReminder) {
+                              addDotSeparator();
+                              metaItems.add(
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.bookmark_rounded,
+                                      size: 11.5,
+                                      color: Color(0xFFFBBF24),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      reminderCount > 1
+                                          ? 'Lembretes ($reminderCount)'
+                                          : 'Lembrete',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
                                         color: Color(0xFFFBBF24),
                                       ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        contactReminders.length > 1
-                                            ? 'LEMBRETE (${contactReminders.length})'
-                                            : 'LEMBRETE',
-                                        style: const TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFFBBF24),
-                                          letterSpacing: 0.4,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-
-                              // Rótulo Resolvido (se for conversa concluída)
-                              if (conv.status == 'resolved')
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.10),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: Colors.white.withOpacity(0.24)),
-                                  ),
-                                  child: const Text(
-                                    'CONCLUÍDA',
-                                    style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: Color(0xFFCBD5E1)),
-                                  ),
-                                ),
-
-                              // Rótulo da Caixa de Entrada
-                              if (inbox.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF10B981).withOpacity(0.14),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFF10B981).withOpacity(0.50)),
-                                  ),
-                                  child: Text(
-                                    inbox.toUpperCase(),
-                                    style: const TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF34D399),
-                                      letterSpacing: 0.5,
                                     ),
-                                  ),
+                                  ],
                                 ),
+                              );
+                            }
 
-                              // Rótulo de Atribuição (Pessoa Atribuída)
-                              if (assignee != null && assignee.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF8B5CF6).withOpacity(0.16),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFF8B5CF6).withOpacity(0.50)),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.person_outline_rounded, size: 11, color: Color(0xFFC084FC)),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        assignee.trim().split(RegExp(r'\s+')).first,
-                                        style: const TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFC084FC),
-                                        ),
-                                      ),
-                                    ],
+                            if (isResolved) {
+                              addDotSeparator();
+                              metaItems.add(
+                                Text(
+                                  'Concluída',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white.withOpacity(0.40),
                                   ),
                                 ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
+                              );
+                            }
+
+                            return Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              runSpacing: 2,
+                              children: metaItems,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+
+            // Divisor fino estilo iOS alinhado ao texto (inicia após o avatar)
+            if (showDivider)
+              Container(
+                margin: const EdgeInsets.only(left: 86, right: 16),
+                height: 0.55,
+                color: Colors.white.withOpacity(0.09),
+              ),
+          ],
         ),
-      );
+      ),
+    );
 
     final bool showAccept = _userId == null || conv.assigneeId != _userId;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: _SwipeableConversationTile(
-        key: ValueKey('conv_swipe_${conv.id}_${conv.searchMatchType ?? 'main'}'),
-        isOpen: _openSwipeConvId == conv.id,
-        showAccept: showAccept,
-        playPeekHint: searchQuery.isEmpty && _hintSwipeConvId == conv.id,
-        onPeekCompleted: () {
-          if (mounted && _hintSwipeConvId == conv.id) {
-            setState(() => _hintSwipeConvId = null);
+    return _SwipeableConversationTile(
+      key: ValueKey('conv_swipe_${conv.id}_${conv.searchMatchType ?? 'main'}'),
+      isOpen: _openSwipeConvId == conv.id,
+      showAccept: showAccept,
+      playPeekHint: searchQuery.isEmpty && _hintSwipeConvId == conv.id,
+      onPeekCompleted: () {
+        if (mounted && _hintSwipeConvId == conv.id) {
+          setState(() => _hintSwipeConvId = null);
+        }
+      },
+      onOpenChanged: (open) {
+        setState(() {
+          if (open) {
+            _openSwipeConvId = conv.id;
+          } else if (_openSwipeConvId == conv.id) {
+            _openSwipeConvId = null;
           }
-        },
-        onOpenChanged: (open) {
-          setState(() {
-            if (open) {
-              _openSwipeConvId = conv.id;
-            } else if (_openSwipeConvId == conv.id) {
-              _openSwipeConvId = null;
-            }
-          });
-        },
-        onAccept: () => _acceptConversation(conv),
-        onResolve: () => _resolveConversation(conv),
-        cardBuilder: (swipeProgress, child) => _buildFrostedCard(
-          isHighlighted: conv.unreadCount > 0,
-          swipeProgress: swipeProgress,
+        });
+      },
+      onAccept: () => _acceptConversation(conv),
+      onResolve: () => _resolveConversation(conv),
+      cardBuilder: (swipeProgress, child) => _buildFluidRowSurface(
+        swipeProgress: swipeProgress,
+        child: child,
+      ),
+      child: rowContent,
+    );
+  }
+
+  /// Superfície fluida sem borda para a lista iOS 26 (transparente sobre o preto OLED em repouso;
+  /// vidro translúcido suave somente durante o gesto de deslizar para a esquerda).
+  Widget _buildFluidRowSurface({
+    required Widget child,
+    double swipeProgress = 0.0,
+  }) {
+    final t = swipeProgress.clamp(0.0, 1.0);
+    if (t <= 0.01) {
+      return child;
+    }
+
+    final radius = lerpDouble(0.0, 16.0, t)!;
+    final rightOpacity = lerpDouble(1.0, 0.52, t)!;
+    return ClipRRect(
+      borderRadius: BorderRadius.horizontal(right: Radius.circular(radius)),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12.0 * t, sigmaY: 12.0 * t),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [
+                const Color(0xFF0A0D14).withOpacity(0.92),
+                const Color(0xFF0A0D14).withOpacity(rightOpacity),
+              ],
+            ),
+          ),
           child: child,
         ),
-        child: cardContent,
       ),
     );
   }
@@ -2201,50 +2354,60 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     double? borderWidth,
   }) {
     final t = swipeProgress.clamp(0.0, 1.0);
-    // Ao deslizar, o lado direito mais escuro do card fica levemente transparente com blur, revelando os botões por baixo
-    final leftOpacity = lerpDouble(isHighlighted ? 0.92 : 0.86, isHighlighted ? 0.72 : 0.66, t)!;
-    final rightOpacity = lerpDouble(isHighlighted ? 0.96 : 0.94, isHighlighted ? 0.42 : 0.36, t)!;
-    final blurSigma = lerpDouble(12.0, 16.0, t)!;
+    // Ao deslizar, o lado direito mais escuro do card fica transparente com blur, revelando os botões por baixo.
+    // Em repouso (t == 0), usa LiquidGlassLite (zero shader / zero backdrop read) para manter 60/120 FPS no scroll.
+    final leftOpacity = lerpDouble(isHighlighted ? 0.90 : 0.84, isHighlighted ? 0.72 : 0.66, t)!;
+    final rightOpacity = lerpDouble(isHighlighted ? 0.95 : 0.92, isHighlighted ? 0.42 : 0.36, t)!;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: isHighlighted
-                  ? [
-                      const Color(0xFF1C2A44).withOpacity(leftOpacity),
-                      const Color(0xFF0E172A).withOpacity(rightOpacity),
-                    ]
-                  : [
-                      const Color(0xFF141E32).withOpacity(leftOpacity),
-                      const Color(0xFF0B1120).withOpacity(rightOpacity),
-                    ],
-            ),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: borderColor ??
-                  (isHighlighted
-                      ? Colors.white.withOpacity(lerpDouble(0.26, 0.34, t)!)
-                      : Colors.white.withOpacity(lerpDouble(0.11, 0.22, t)!)),
-              width: borderWidth ?? (isHighlighted ? 1.2 : 1.0),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(isHighlighted ? 0.34 : 0.28),
-                blurRadius: isHighlighted ? 18 : 14,
-                offset: Offset(0, isHighlighted ? 6 : 4),
-              ),
-            ],
-          ),
-          child: child,
+    final inner = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: isHighlighted
+              ? [
+                  const Color(0xFF1C2A44).withOpacity(leftOpacity),
+                  const Color(0xFF0E172A).withOpacity(rightOpacity),
+                ]
+              : [
+                  const Color(0xFF141E32).withOpacity(leftOpacity),
+                  const Color(0xFF0B1120).withOpacity(rightOpacity),
+                ],
         ),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isHighlighted ? 0.34 : 0.28),
+            blurRadius: isHighlighted ? 18 : 14,
+            offset: Offset(0, isHighlighted ? 6 : 4),
+          ),
+        ],
       ),
+      child: child,
+    );
+
+    if (t > 0.01) {
+      final blurSigma = lerpDouble(10.0, 16.0, t)!;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: AppLiquidGlass.cardLite(
+            cornerRadius: 16,
+            color: Colors.transparent,
+            borderTint: borderColor ?? Colors.white.withOpacity(lerpDouble(0.30, 0.55, t)!),
+            child: inner,
+          ),
+        ),
+      );
+    }
+
+    return AppLiquidGlass.cardLite(
+      cornerRadius: 16,
+      color: Colors.transparent,
+      borderTint: borderColor ?? (isHighlighted ? const Color(0xCCFFFFFF) : const Color(0x70FFFFFF)),
+      child: inner,
     );
   }
 }
@@ -2406,86 +2569,37 @@ class _SwipeableConversationTileState extends State<_SwipeableConversationTile> 
                     alignment: Alignment.centerRight,
                     child: Opacity(
                       opacity: revealOpacity,
-                      child: SizedBox(
-                        width: _maxExtent - 8,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Botão Finalizar (Verde — finaliza e remove da lista)
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () {
-                                  _animateTo(0.0);
-                                  widget.onResolve();
-                                },
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [Color(0xFF047857), Color(0xFF10B981)],
-                                    ),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(color: Colors.white.withOpacity(0.28), width: 1.0),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.20),
-                                        blurRadius: 10,
-                                        offset: const Offset(0, 3),
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.task_alt_rounded, color: Colors.white, size: 22),
-                                      SizedBox(height: 4),
-                                      Text(
-                                        'Finalizar',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (widget.showAccept) ...[
-                              const SizedBox(width: 6),
-                              // Botão Aceitar (Azul — abre e atribui ao usuário logado; oculto se já atribuída a mim)
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 6, 10, 6),
+                        child: SizedBox(
+                          width: _maxExtent - 16,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Botão Finalizar (Verde — finaliza e remove da lista)
                               Expanded(
                                 child: GestureDetector(
                                   onTap: () {
                                     _animateTo(0.0);
-                                    widget.onAccept();
+                                    widget.onResolve();
                                   },
                                   child: Container(
                                     decoration: BoxDecoration(
                                       gradient: const LinearGradient(
                                         begin: Alignment.topLeft,
                                         end: Alignment.bottomRight,
-                                        colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                                        colors: [Color(0xFF047857), Color(0xFF10B981)],
                                       ),
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(color: Colors.white.withOpacity(0.28), width: 1.0),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(0.20),
-                                          blurRadius: 10,
-                                          offset: const Offset(0, 3),
-                                        ),
-                                      ],
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(color: Colors.white.withOpacity(0.24), width: 0.9),
                                     ),
                                     child: const Column(
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
-                                        Icon(Icons.how_to_reg_rounded, color: Colors.white, size: 22),
-                                        SizedBox(height: 4),
+                                        Icon(Icons.task_alt_rounded, color: Colors.white, size: 21),
+                                        SizedBox(height: 3),
                                         Text(
-                                          'Aceitar',
+                                          'Finalizar',
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 11,
@@ -2497,8 +2611,46 @@ class _SwipeableConversationTileState extends State<_SwipeableConversationTile> 
                                   ),
                                 ),
                               ),
+                              if (widget.showAccept) ...[
+                                const SizedBox(width: 6),
+                                // Botão Aceitar (Azul iOS — abre e atribui ao usuário logado; oculto se já atribuída a mim)
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      _animateTo(0.0);
+                                      widget.onAccept();
+                                    },
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [Color(0xFF255784), Color(0xFF3A75A4)],
+                                        ),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: Colors.white.withOpacity(0.24), width: 0.9),
+                                      ),
+                                      child: const Column(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          Icon(Icons.how_to_reg_rounded, color: Colors.white, size: 21),
+                                          SizedBox(height: 3),
+                                          Text(
+                                            'Aceitar',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),

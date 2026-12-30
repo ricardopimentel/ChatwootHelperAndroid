@@ -1,12 +1,14 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../core/motion/expressive_motion.dart';
+import '../core/services/home_search_bridge.dart';
 import '../core/services/mass_sender_bridge.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/share_intent_service.dart';
 import '../core/storage/conversations_cache_service.dart';
 import '../core/storage/storage_service.dart';
+import '../core/theme/app_liquid_glass.dart';
 import '../models/contact.dart';
 import '../models/conversation.dart';
 import '../services/chatwoot_service.dart';
@@ -188,243 +190,254 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    const double searchBtnSize = 56.0;
+    const double horizontalMargin = 14.0;
+    const double gapBetweenBarAndSearch = 10.0;
+
+    // Largura e alinhamento FIXOS em todas as 4 abas (evita a barra pular/esticar ao trocar de tela)
+    final double tabBarWidth =
+        (screenW - (horizontalMargin * 2) - searchBtnSize - gapBetweenBarAndSearch).clamp(236.0, 304.0);
+    const Alignment tabBarAlignment = Alignment.bottomLeft;
+    const EdgeInsets tabBarMargin = EdgeInsets.only(left: horizontalMargin, bottom: 12);
+
+    final ValueNotifier<bool> activeSearchNotifier =
+        _currentIndex == 0 ? HomeSearchBridge.chatsSearchOpen : HomeSearchBridge.remindersSearchOpen;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF0B1120),
-      extendBody: true, // Permite que a lista de conversas deslize por trás da pílula flutuante
+      backgroundColor: const Color(0xFF000000),
       body: Stack(
         children: [
-          // Glow azul sutil no topo da página inicial (igual ao design da extensão)
+          // Glow azul sutil estilo iOS 26 no topo do fundo preto OLED
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: 140,
+            height: 170,
             child: IgnorePointer(
               child: Container(
                 decoration: const BoxDecoration(
                   gradient: RadialGradient(
-                    center: Alignment(0.0, -1.0),
-                    radius: 1.2,
+                    center: Alignment(0.0, -1.1),
+                    radius: 1.25,
                     colors: [
-                      Color(0x991E40AF),
-                      Color(0x440284C7),
-                      Color(0x000B1120),
+                      Color(0x52255784),
+                      Color(0x1C3A75A4),
+                      Color(0x00000000),
                     ],
-                    stops: [0.0, 0.45, 1.0],
+                    stops: [0.0, 0.48, 1.0],
                   ),
                 ),
               ),
             ),
           ),
-          IndexedStack(
-            index: _currentIndex,
-            children: _pages,
+
+          RepaintBoundary(
+            child: IndexedStack(
+              index: _currentIndex,
+              children: _pages,
+            ),
           ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                height: 64,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Colors.white.withOpacity(0.18),
-                      Colors.white.withOpacity(0.06),
-                    ],
+
+          // ScrollEdge inferior suave: gradiente puro (blur: 0 evita BackdropFilter extra a 120Hz)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: bottomInset + 96,
+            child: const LiquidGlassScrollEdge(
+              edge: LiquidGlassEdge.bottom,
+              color: Color(0xE8000000),
+              blur: 0.0,
+              style: LiquidGlassScrollEdgeStyle.soft,
+            ),
+          ),
+
+          // Barra de navegação oficial LiquidGlassTabBar estilo iOS 26
+          // (pressionar e arrastar a pílula líquida entre as abas com lupa e mola)
+          ValueListenableBuilder<bool>(
+            valueListenable: AppLiquidGlass.refractionEnabled,
+            builder: (context, refractionOn, _) {
+              final tabBar = LiquidGlassTabBar(
+                selectedIndex: _currentIndex,
+                onChanged: (idx) {
+                  if (_currentIndex != idx) {
+                    setState(() => _currentIndex = idx);
+                  }
+                },
+                width: tabBarWidth,
+                height: 62,
+                margin: tabBarMargin,
+                alignment: tabBarAlignment,
+                style: LiquidGlassStyle(
+                  shape: const LiquidGlassShape.roundedRectangle(cornerRadius: 31),
+                  specular: refractionOn ? AppLiquidGlass.crystalSpecular : AppLiquidGlass.frostedUniformRim,
+                  glow: refractionOn ? AppLiquidGlass.crystalGlow : null,
+                  color: refractionOn ? const Color(0x80181D27) : const Color(0x8A161C26),
+                  saturation: 1.18,
+                  // Liquid Glass cristalino (blur: 0 evita passe extra de BackdropFilter em toda tela a 120Hz)
+                  blur: refractionOn ? 0.0 : 14.0,
+                  refractionIndex: 1.22,
+                  refractionWidth: 16.0,
+                  magnification: 1.04,
+                  dispersion: 1.5,
+                  shadow: const LiquidGlassShadow(
+                    blur: 10,
+                    opacity: 0.22,
+                    offset: Offset(0, 4),
+                    insideGlass: false,
                   ),
-                  borderRadius: BorderRadius.circular(32),
-                  border: Border.all(
-                    color: Colors.white.withOpacity(0.24),
-                    width: 1.0,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.20),
-                      blurRadius: 18,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+                  liteGlass: !refractionOn,
                 ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final itemWidth = constraints.maxWidth / 4;
-                    const pillWidth = 52.0;
-                    const pillHeight = 32.0;
-                    const pillTop = 8.0;
+                itemStyle: const LiquidGlassTabItemStyle(
+                  selectedColor: Color(0xFF6BA5D4),
+                  unselectedColor: Colors.white,
+                  iconSize: 22,
+                  underGlassIconSize: 25,
+                  labelFontSize: 10.5,
+                  underGlassLabelFontSize: 10.5,
+                  iconLabelGap: 2,
+                  selectedFontWeight: FontWeight.w700,
+                  unselectedFontWeight: FontWeight.w500,
+                ),
+                pillStyle: LiquidGlassTabPillStyle(
+                  mode: refractionOn
+                      ? LiquidGlassPillMode.impellerOnly
+                      : LiquidGlassPillMode.none,
+                  animated: true,
+                  color: const Color(0x32FFFFFF),
+                  refractionIndex: 1.22,
+                  refractionWidth: 12.0,
+                  magnification: 1.06,
+                  dispersion: 1.5,
+                  growHeight: 10.0,
+                  growWidth: 12.0,
+                ),
+                items: const [
+                  LiquidGlassTabBarItem(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    selectedIcon: Icons.chat_bubble_rounded,
+                    label: 'Chats',
+                  ),
+                  LiquidGlassTabBarItem(
+                    icon: Icons.access_time_rounded,
+                    selectedIcon: Icons.alarm_rounded,
+                    label: 'Lembretes',
+                  ),
+                  LiquidGlassTabBarItem(
+                    icon: Icons.send_time_extension_outlined,
+                    selectedIcon: Icons.send_time_extension_rounded,
+                    label: 'Disparos',
+                  ),
+                  LiquidGlassTabBarItem(
+                    icon: Icons.settings_outlined,
+                    selectedIcon: Icons.settings_rounded,
+                    label: 'Ajustes',
+                  ),
+                ],
+              );
 
-                    return Stack(
-                      children: [
-                        // Pílula com física orgânica de mola M3 Expressive (visual original intacto)
-                        AnimatedPositioned(
-                          duration: ExpressiveSprings.defaultSpatialDuration,
-                          curve: ExpressiveSprings.defaultSpatial,
-                          left: (_currentIndex * itemWidth) + ((itemWidth - pillWidth) / 2),
-                          top: pillTop,
-                          width: pillWidth,
-                          height: pillHeight,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Color(0x4D255784),
-                                  Color(0x733A75A4),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: const Color(0x9938BDF8),
-                                width: 1.0,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF255784).withOpacity(0.35),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
+              if (!refractionOn) {
+                return Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: bottomInset + 12,
+                  child: Align(
+                    alignment: Alignment(tabBarAlignment.x, 0),
+                    child: Padding(
+                      padding: EdgeInsets.only(left: tabBarMargin.left, right: tabBarMargin.right),
+                      child: tabBar,
+                    ),
+                  ),
+                );
+              }
+
+              return tabBar;
+            },
+          ),
+
+          // Bolha contextual flutuante fixa à direita em todas as 4 abas:
+          // 0 (Chats) -> Buscar conversas | 1 (Lembretes) -> Buscar lembretes
+          // 2 (Disparos) -> Importar CSV ou + Contato Manual (conforme pílula do topo)
+          // 3 (Ajustes) -> Alternar tema Liquid/Frosted Glass
+          Positioned(
+            right: horizontalMargin,
+            bottom: bottomInset + 15,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: AppLiquidGlass.refractionEnabled,
+              builder: (context, refractionOn, _) {
+                return ValueListenableBuilder<int>(
+                  valueListenable: HomeSearchBridge.massSenderInputMode,
+                  builder: (context, massSenderMode, _) {
+                    return ValueListenableBuilder<bool>(
+                      valueListenable: activeSearchNotifier,
+                      builder: (context, isSearchOpen, _) {
+                        IconData actionIcon;
+                        Color iconColor = Colors.white;
+                        bool isHighlighted = false;
+                        VoidCallback onActionTap;
+
+                        if (_currentIndex == 0 || _currentIndex == 1) {
+                          actionIcon = isSearchOpen ? Icons.close_rounded : Icons.search_rounded;
+                          isHighlighted = isSearchOpen;
+                          iconColor = isSearchOpen ? const Color(0xFF6BA5D4) : Colors.white;
+                          onActionTap = () {
+                            HapticFeedback.lightImpact();
+                            HomeSearchBridge.requestToggleForTab(_currentIndex);
+                          };
+                        } else if (_currentIndex == 2) {
+                          final isManual = massSenderMode == 1;
+                          actionIcon = isManual ? Icons.person_add_alt_1_rounded : Icons.upload_file_rounded;
+                          onActionTap = () {
+                            HapticFeedback.lightImpact();
+                            HomeSearchBridge.requestMassSenderPrimaryAction();
+                          };
+                        } else {
+                          actionIcon = refractionOn ? Icons.water_drop_rounded : Icons.blur_on_rounded;
+                          isHighlighted = refractionOn;
+                          iconColor = refractionOn ? const Color(0xFF6BA5D4) : Colors.white;
+                          onActionTap = () {
+                            HapticFeedback.selectionClick();
+                            AppLiquidGlass.setRefractionEnabled(!refractionOn);
+                          };
+                        }
+
+                        return LiquidGlassTabBarAction(
+                          icon: actionIcon,
+                          size: searchBtnSize,
+                          foregroundColor: iconColor,
+                          onTap: onActionTap,
+                          style: LiquidGlassStyle(
+                            shape: const LiquidGlassShape.roundedRectangle(cornerRadius: 28),
+                            specular: refractionOn ? AppLiquidGlass.crystalSpecular : AppLiquidGlass.frostedUniformRim,
+                            glow: refractionOn ? AppLiquidGlass.crystalGlow : null,
+                            color: isHighlighted
+                                ? const Color(0x78255784)
+                                : (refractionOn ? const Color(0x6E1B1F28) : const Color(0x8A161C26)),
+                            saturation: 1.15,
+                            blur: refractionOn ? 0.0 : 14.0,
+                            refractionIndex: 1.18,
+                            refractionWidth: 12.0,
+                            magnification: 1.04,
+                            dispersion: 1.2,
+                            shadow: const LiquidGlassShadow(
+                              blur: 10,
+                              opacity: 0.22,
+                              offset: Offset(0, 4),
+                              insideGlass: false,
                             ),
+                            liteGlass: !refractionOn,
                           ),
-                        ),
-
-                        // Linha dos itens de navegação (com física de empurrar vizinhos)
-                        ExpressiveButtonGroup(
-                          child: Row(
-                            children: [
-                              _buildNavPillItem(
-                                index: 0,
-                                icon: Icons.chat_bubble_outline_rounded,
-                                activeIcon: Icons.chat_bubble_rounded,
-                                label: 'Chats',
-                              ),
-                              _buildNavPillItem(
-                                index: 1,
-                                icon: Icons.access_time_rounded,
-                                activeIcon: Icons.alarm_rounded,
-                                label: 'Lembretes',
-                              ),
-                              _buildNavPillItem(
-                                index: 2,
-                                icon: Icons.send_time_extension_outlined,
-                                activeIcon: Icons.send_time_extension_rounded,
-                                label: 'Disparos',
-                              ),
-                              _buildNavPillItem(
-                                index: 3,
-                                icon: Icons.settings_outlined,
-                                activeIcon: Icons.settings_rounded,
-                                label: 'Ajustes',
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                        );
+                      },
                     );
                   },
-                ),
-              ),
+                );
+              },
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNavPillItem({
-    required int index,
-    required IconData icon,
-    required IconData activeIcon,
-    required String label,
-    int? badgeCount,
-  }) {
-    final isSelected = _currentIndex == index;
-
-    return Expanded(
-      child: ExpressiveGroupItem(
-        index: index,
-        pushDistance: 6.0,
-        pressedScaleX: 1.07,
-        pressedScaleY: 0.94,
-        onTap: () {
-          if (_currentIndex != index) {
-            setState(() => _currentIndex = index);
-          }
-        },
-        child: Container(
-          color: Colors.transparent,
-          height: 64,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                height: 32,
-                alignment: Alignment.center,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    AnimatedScale(
-                      scale: isSelected ? 1.08 : 1.0,
-                      duration: ExpressiveSprings.fastSpatialDuration,
-                      curve: ExpressiveSprings.fastSpatial,
-                      child: Icon(
-                        isSelected ? activeIcon : icon,
-                        size: 22,
-                        color: isSelected ? const Color(0xFF38BDF8) : Colors.white,
-                      ),
-                    ),
-                    if (badgeCount != null && badgeCount > 0)
-                      Positioned(
-                        top: -4,
-                        right: -10,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF38BDF8),
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF38BDF8).withOpacity(0.40),
-                                blurRadius: 4,
-                                offset: const Offset(0, 1),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            badgeCount > 99 ? '99+' : '$badgeCount',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: isSelected ? const Color(0xFF38BDF8) : Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }

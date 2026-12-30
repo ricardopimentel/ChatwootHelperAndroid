@@ -17,6 +17,7 @@ class StorageService {
   static const _keyAutoTranscript = 'auto_transcript_email';
   static const _keyCountryCode = 'default_country_code';
   static const _keyAutoCompress = 'auto_compress_media';
+  static const _keyLiquidGlassRefraction = 'liquid_glass_refraction_enabled';
 
   // Configurações Principais
   static Future<void> saveCredentials({
@@ -136,6 +137,16 @@ class StorageService {
   static Future<void> setAutoCompress(bool val) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyAutoCompress, val);
+  }
+
+  static Future<bool> isLiquidGlassRefractionEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyLiquidGlassRefraction) ?? true;
+  }
+
+  static Future<void> setLiquidGlassRefractionEnabled(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyLiquidGlassRefraction, val);
   }
 
   static Future<bool> isConfigured() async {

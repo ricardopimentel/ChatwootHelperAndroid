@@ -26,17 +26,53 @@ class SharedMediaItem {
     );
   }
 
-  bool get isImage =>
-      (mimeType != null && mimeType!.startsWith('image/')) ||
-      (path != null && (path!.endsWith('.png') || path!.endsWith('.jpg') || path!.endsWith('.jpeg') || path!.endsWith('.webp')));
+  SharedMediaItem copyWith({
+    String? type,
+    String? path,
+    String? name,
+    String? mimeType,
+    String? text,
+  }) {
+    return SharedMediaItem(
+      type: type ?? this.type,
+      path: path ?? this.path,
+      name: name ?? this.name,
+      mimeType: mimeType ?? this.mimeType,
+      text: text ?? this.text,
+    );
+  }
 
-  bool get isVideo =>
-      (mimeType != null && mimeType!.startsWith('video/')) ||
-      (path != null && (path!.endsWith('.mp4') || path!.endsWith('.mov') || path!.endsWith('.mkv') || path!.endsWith('.avi')));
+  bool get isImage {
+    final lowerMime = mimeType?.toLowerCase();
+    if (lowerMime != null && lowerMime.startsWith('image/')) return true;
+    final lowerPath = (path ?? name ?? '').toLowerCase();
+    return lowerPath.endsWith('.png') ||
+        lowerPath.endsWith('.jpg') ||
+        lowerPath.endsWith('.jpeg') ||
+        lowerPath.endsWith('.webp') ||
+        lowerPath.endsWith('.bmp') ||
+        lowerPath.endsWith('.heic');
+  }
 
-  bool get isAudio =>
-      (mimeType != null && mimeType!.startsWith('audio/')) ||
-      (path != null && (path!.endsWith('.ogg') || path!.endsWith('.mp3') || path!.endsWith('.wav') || path!.endsWith('.m4a')));
+  bool get isVideo {
+    final lowerMime = mimeType?.toLowerCase();
+    if (lowerMime != null && lowerMime.startsWith('video/')) return true;
+    final lowerPath = (path ?? name ?? '').toLowerCase();
+    return lowerPath.endsWith('.mp4') ||
+        lowerPath.endsWith('.mov') ||
+        lowerPath.endsWith('.mkv') ||
+        lowerPath.endsWith('.avi');
+  }
+
+  bool get isAudio {
+    final lowerMime = mimeType?.toLowerCase();
+    if (lowerMime != null && lowerMime.startsWith('audio/')) return true;
+    final lowerPath = (path ?? name ?? '').toLowerCase();
+    return lowerPath.endsWith('.ogg') ||
+        lowerPath.endsWith('.mp3') ||
+        lowerPath.endsWith('.wav') ||
+        lowerPath.endsWith('.m4a');
+  }
 }
 
 class ShareIntentService {
